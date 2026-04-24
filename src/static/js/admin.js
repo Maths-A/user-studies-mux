@@ -10,34 +10,75 @@ const runtimeSizeText = document.getElementById('runtime-size-text');
 const deleteRuntimeBtn = document.getElementById('delete-runtime-btn');
 const stopAllBtn = document.getElementById('stop-all-btn');
 
-const accessCodesModal = document.getElementById('access-codes-modal');
-const accessCodeRowsBody = document.getElementById('access-code-rows');
-const accessCodesError = document.getElementById('access-codes-error');
-const accessCodesStatus = document.getElementById('access-codes-status');
-const saveAccessCodesBtn = document.getElementById('save-access-codes-btn');
-const tabBtnStudy = document.getElementById('tab-btn-study');
-const tabBtnGenerated = document.getElementById('tab-btn-generated');
-const tabPanelStudy = document.getElementById('tab-panel-study');
-const tabPanelGenerated = document.getElementById('tab-panel-generated');
+const studyConfigEditor = document.getElementById('study-config-editor');
+const studyConfigStatus = document.getElementById('study-config-status');
+const reloadStudyConfigBtn = document.getElementById('reload-study-config-btn');
+const saveStudyConfigBtn = document.getElementById('save-study-config-btn');
+
+const softwareConfigEditor = document.getElementById('software-config-editor');
+const softwareConfigStatus = document.getElementById('software-config-status');
+const reloadSoftwareConfigBtn = document.getElementById('reload-software-config-btn');
+const saveSoftwareConfigBtn = document.getElementById('save-software-config-btn');
+
 const generatedCodesError = document.getElementById('generated-codes-error');
 const generatedStudyStats = document.getElementById('generated-study-stats');
 const generatedRowsBody = document.getElementById('generated-code-rows');
 const generatedStudySelect = document.getElementById('generated-study-select');
 const generatedCountInput = document.getElementById('generated-count');
 const generateCodesBtn = document.getElementById('generate-codes-btn');
-let accessCodeRows = [];
+
+const newStudyStatus = document.getElementById('new-study-status');
+const newStudyCodeInput = document.getElementById('new-study-code');
+const newStudyNameInput = document.getElementById('new-study-name');
+const newStudySoftwareSelect = document.getElementById('new-study-software');
+const newStudyTemplateInput = document.getElementById('new-study-template');
+const newStudyPublicPathInput = document.getElementById('new-study-public-path');
+const newStudyHealthPathInput = document.getElementById('new-study-health-path');
+const newStudyParametersInput = document.getElementById('new-study-parameters');
+const newStudyEnvironmentInput = document.getElementById('new-study-environment');
+const newStudyCommandInput = document.getElementById('new-study-command');
+const newStudyAddBtn = document.getElementById('new-study-add-btn');
+const newStudyResetBtn = document.getElementById('new-study-reset-btn');
+
+const schemaLiveSummary = document.getElementById('schema-live-summary');
+const schemaTemplateVars = document.getElementById('schema-template-vars');
+const schemaStudyFields = document.getElementById('schema-study-fields');
+const schemaSoftwareFields = document.getElementById('schema-software-fields');
+const schemaSoftwareCodes = document.getElementById('schema-software-codes');
+
 let studyCodes = [];
 let generatedCodeRows = [];
+let schemaRefreshTimer = null;
 
-function switchAccessModalTab(tabName) {
-  const isStudy = tabName === 'study';
-  tabBtnStudy.classList.toggle('active', isStudy);
-  tabBtnGenerated.classList.toggle('active', !isStudy);
-  tabPanelStudy.classList.toggle('active', isStudy);
-  tabPanelGenerated.classList.toggle('active', !isStudy);
-  if (!isStudy) {
-    loadStudyCodes();
-  }
+const TEMPLATE_VARIABLES = [
+  'instance_id',
+  'instance_dir',
+  'workspace_dir',
+  'runtime_dir',
+  'notebook_path',
+  'instance_notebook_path',
+  'launch_code',
+  'study_code',
+  'port',
+  'bind_host',
+  'token',
+  'param.<key>',
+];
+
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.add('visible');
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => toast.classList.remove('visible'), 2400);
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatUnixTimestamp(ts) {
@@ -47,18 +88,419 @@ function formatUnixTimestamp(ts) {
   return new Date(ts * 1000).toLocaleString();
 }
 
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const input = document.createElement('input');
+  input.value = text;
+  input.style.position = 'fixed';
+  input.style.left = '-9999px';
+  document.body.appendChild(input);
+  input.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    document.body.removeChild(input);
+  }
+  if (!ok) {
+    throw new Error('copy-failed');
+  }
+}
+
+function parseAndFormatJson(rawText) {
+  const parsed = JSON.parse(rawText);
+  return JSON.stringify(parsed, null, 2);
+}
+
+function parseObjectJson(rawText, label) {
+  const parsed = JSON.parse(rawText);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} must be a JSON object.`);
+  }
+  return parsed;
+}
+
+function normalizePath(rawValue) {
+  const value = String(rawValue || '').trim();
+  if (!value) {
+    return '';
+  }
+  return value.startsWith('/') ? value : `/${value}`;
+}
+
+function setNewStudyStatus(message, isError = false) {
+  newStudyStatus.textContent = message;
+  newStudyStatus.style.color = isError ? '#ff9aac' : '';
+}
+
+function parseEditorObject(editor, label, fallback = {}) {
+  const raw = editor.value.trim();
+  if (!raw) {
+    return { ...fallback };
+  }
+  return parseObjectJson(raw, label);
+}
+
+function writeEditorObject(editor, obj) {
+  editor.value = `${JSON.stringify(obj, null, 2)}\n`;
+}
+
+function getStudyConfigFromEditor() {
+  return parseEditorObject(studyConfigEditor, 'Study definitions');
+}
+
+function getSoftwareConfigFromEditor() {
+  return parseEditorObject(softwareConfigEditor, 'Software catalog');
+}
+
+function renderPillList(element, values, emptyText) {
+  if (!values.length) {
+    element.innerHTML = `<span class="schema-empty">${escapeHtml(emptyText)}</span>`;
+    return;
+  }
+  element.innerHTML = values
+    .map((value) => `<span class="schema-pill">${escapeHtml(value)}</span>`)
+    .join('');
+}
+
+function collectUnionObjectKeys(entries) {
+  const keys = new Set();
+  for (const value of Object.values(entries)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      continue;
+    }
+    for (const key of Object.keys(value)) {
+      keys.add(key);
+    }
+  }
+  return Array.from(keys).sort((a, b) => a.localeCompare(b));
+}
+
+function scheduleSchemaRefresh() {
+  clearTimeout(schemaRefreshTimer);
+  schemaRefreshTimer = setTimeout(() => {
+    refreshSchemaHelpPanel();
+    refreshGuidedSoftwareOptions();
+  }, 160);
+}
+
+function refreshSchemaHelpPanel() {
+  renderPillList(schemaTemplateVars, TEMPLATE_VARIABLES, 'No template variables');
+  let studies = {};
+  let software = {};
+  let errors = [];
+
+  try {
+    studies = getStudyConfigFromEditor();
+  } catch (error) {
+    errors.push(`Study editor: ${error.message}`);
+  }
+  try {
+    software = getSoftwareConfigFromEditor();
+  } catch (error) {
+    errors.push(`Software editor: ${error.message}`);
+  }
+
+  const studyFieldNames = collectUnionObjectKeys(studies);
+  const softwareFieldNames = collectUnionObjectKeys(software);
+  const softwareCodes = Object.keys(software).sort((a, b) => a.localeCompare(b));
+
+  renderPillList(schemaStudyFields, studyFieldNames, 'No object-style study fields detected yet.');
+  renderPillList(schemaSoftwareFields, softwareFieldNames, 'No software fields detected yet.');
+  renderPillList(schemaSoftwareCodes, softwareCodes, 'No software codes detected yet.');
+
+  const studyCount = Object.keys(studies).length;
+  const softwareCount = Object.keys(software).length;
+  if (errors.length) {
+    schemaLiveSummary.textContent = `Parsed with warnings: ${errors.join(' | ')}`;
+    schemaLiveSummary.style.color = '#ffcf5c';
+  } else {
+    schemaLiveSummary.textContent = `Detected ${studyCount} studies and ${softwareCount} software profiles.`;
+    schemaLiveSummary.style.color = '';
+  }
+}
+
+function refreshGuidedSoftwareOptions() {
+  let softwareConfig = {};
+  try {
+    softwareConfig = getSoftwareConfigFromEditor();
+  } catch (_error) {
+    softwareConfig = {};
+  }
+
+  const codes = Object.keys(softwareConfig).sort((a, b) => a.localeCompare(b));
+  if (!codes.length) {
+    newStudySoftwareSelect.innerHTML = '<option value="mux">mux</option>';
+    newStudySoftwareSelect.disabled = false;
+    return;
+  }
+
+  const selected = newStudySoftwareSelect.value;
+  newStudySoftwareSelect.innerHTML = codes.map((code) => {
+    const item = softwareConfig[code];
+    const name = item && typeof item === 'object' && typeof item.name === 'string'
+      ? item.name
+      : code;
+    return `<option value="${escapeHtml(code)}">${escapeHtml(`${code} (${name})`)}</option>`;
+  }).join('');
+
+  if (selected && codes.includes(selected)) {
+    newStudySoftwareSelect.value = selected;
+  }
+}
+
+function resetGuidedStudyForm() {
+  newStudyCodeInput.value = '';
+  newStudyNameInput.value = '';
+  newStudyTemplateInput.value = '';
+  newStudyPublicPathInput.value = '';
+  newStudyHealthPathInput.value = '';
+  newStudyParametersInput.value = '{\n  \n}';
+  newStudyEnvironmentInput.value = '{\n  \n}';
+  newStudyCommandInput.value = '';
+  setNewStudyStatus('Fill the form and insert a study entry into the Study Definitions editor.');
+}
+
+function parseOptionalObject(raw, label) {
+  const text = String(raw || '').trim();
+  if (!text) {
+    return {};
+  }
+  return parseObjectJson(text, label);
+}
+
+function parseOptionalCommand(raw) {
+  const text = String(raw || '').trim();
+  if (!text) {
+    return null;
+  }
+  if (text.startsWith('[')) {
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+      throw new Error('Command override array must contain only strings.');
+    }
+    return parsed;
+  }
+  return text;
+}
+
+function addOrUpdateStudyFromForm() {
+  try {
+    const studyCode = String(newStudyCodeInput.value || '').trim();
+    if (!studyCode) {
+      throw new Error('Study code is required.');
+    }
+
+    const softwareCode = String(newStudySoftwareSelect.value || '').trim() || 'mux';
+    const studyName = String(newStudyNameInput.value || '').trim();
+    const templateLocation = String(newStudyTemplateInput.value || '').trim();
+    const publicPath = normalizePath(newStudyPublicPathInput.value);
+    const healthPath = normalizePath(newStudyHealthPathInput.value);
+    const parameters = parseOptionalObject(newStudyParametersInput.value, 'Parameters');
+    const environment = parseOptionalObject(newStudyEnvironmentInput.value, 'Environment');
+    const commandOverride = parseOptionalCommand(newStudyCommandInput.value);
+
+    const studyConfig = getStudyConfigFromEditor();
+    const existed = Object.prototype.hasOwnProperty.call(studyConfig, studyCode);
+    const entry = {
+      software: softwareCode,
+    };
+    if (studyName) {
+      entry.name = studyName;
+    }
+    if (templateLocation) {
+      entry.template = templateLocation;
+    }
+    if (Object.keys(parameters).length) {
+      entry.parameters = parameters;
+    }
+    if (Object.keys(environment).length) {
+      entry.environment = environment;
+    }
+    if (publicPath) {
+      entry.public_url_path = publicPath;
+    }
+    if (healthPath) {
+      entry.healthcheck_path = healthPath;
+    }
+    if (commandOverride !== null) {
+      entry.command = commandOverride;
+    }
+
+    studyConfig[studyCode] = entry;
+    writeEditorObject(studyConfigEditor, studyConfig);
+    refreshSchemaHelpPanel();
+    setNewStudyStatus(
+      existed
+        ? `Updated '${studyCode}' in editor. Save Study Definitions to persist changes.`
+        : `Added '${studyCode}' to editor. Save Study Definitions to persist changes.`
+    );
+    showToast(existed ? `Updated ${studyCode}` : `Added ${studyCode}`);
+  } catch (error) {
+    setNewStudyStatus(error.message, true);
+    showToast(error.message);
+  }
+}
+
+async function api(path, options, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      ...options,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const payload = contentType.includes('application/json')
+      ? await response.json()
+      : await response.text();
+
+    if (!response.ok) {
+      const message = typeof payload === 'object' && payload !== null
+        ? (payload.error || payload.message || `Request failed (${response.status})`)
+        : `Request failed (${response.status})`;
+      if (response.status === 401) {
+        window.location.href = '/admin/login';
+      }
+      throw new Error(message);
+    }
+    return typeof payload === 'object' && payload !== null ? payload : {};
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw new Error(`Request timed out: ${path}`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadStudyConfig() {
+  studyConfigStatus.textContent = 'Loading study definitions...';
+  reloadStudyConfigBtn.disabled = true;
+  try {
+    const payload = await api('/api/admin/access-codes');
+    const formatted = parseAndFormatJson(payload.raw_json || '{}');
+    studyConfigEditor.value = `${formatted}\n`;
+    studyConfigStatus.textContent = `Loaded ${Object.keys(JSON.parse(formatted)).length} study definition(s).`;
+    refreshSchemaHelpPanel();
+  } catch (error) {
+    studyConfigStatus.textContent = `Study definitions unavailable: ${error.message}`;
+    showToast(error.message);
+  } finally {
+    reloadStudyConfigBtn.disabled = false;
+  }
+}
+
+async function saveStudyConfig() {
+  const raw = studyConfigEditor.value.trim() || '{}';
+  saveStudyConfigBtn.disabled = true;
+  saveStudyConfigBtn.textContent = 'Saving...';
+  try {
+    const formatted = parseAndFormatJson(raw);
+    const payload = await api('/api/admin/access-codes', {
+      method: 'POST',
+      body: JSON.stringify({ raw_json: formatted }),
+    });
+    studyConfigEditor.value = parseAndFormatJson(payload.raw_json || formatted) + '\n';
+    studyConfigStatus.textContent = `Saved ${payload.count} study definition(s).`;
+    showToast('Study definitions saved');
+    refreshSchemaHelpPanel();
+    await loadStudyCodes();
+  } catch (error) {
+    studyConfigStatus.textContent = `Save failed: ${error.message}`;
+    showToast(error.message);
+  } finally {
+    saveStudyConfigBtn.disabled = false;
+    saveStudyConfigBtn.textContent = 'Save';
+  }
+}
+
+async function loadSoftwareConfig() {
+  softwareConfigStatus.textContent = 'Loading software catalog...';
+  reloadSoftwareConfigBtn.disabled = true;
+  try {
+    const payload = await api('/api/admin/software-config');
+    const formatted = parseAndFormatJson(payload.raw_json || '{}');
+    softwareConfigEditor.value = `${formatted}\n`;
+    softwareConfigStatus.textContent = `Loaded ${Object.keys(JSON.parse(formatted)).length} software profile(s).`;
+    refreshGuidedSoftwareOptions();
+    refreshSchemaHelpPanel();
+  } catch (error) {
+    softwareConfigStatus.textContent = `Software catalog unavailable: ${error.message}`;
+    showToast(error.message);
+  } finally {
+    reloadSoftwareConfigBtn.disabled = false;
+  }
+}
+
+async function saveSoftwareConfig() {
+  const raw = softwareConfigEditor.value.trim() || '{}';
+  saveSoftwareConfigBtn.disabled = true;
+  saveSoftwareConfigBtn.textContent = 'Saving...';
+  try {
+    const formatted = parseAndFormatJson(raw);
+    const payload = await api('/api/admin/software-config', {
+      method: 'POST',
+      body: JSON.stringify({ raw_json: formatted }),
+    });
+    softwareConfigEditor.value = parseAndFormatJson(payload.raw_json || formatted) + '\n';
+    softwareConfigStatus.textContent = `Saved ${payload.count} software profile(s).`;
+    showToast('Software catalog saved');
+    refreshGuidedSoftwareOptions();
+    refreshSchemaHelpPanel();
+    await loadStudyCodes();
+  } catch (error) {
+    softwareConfigStatus.textContent = `Save failed: ${error.message}`;
+    showToast(error.message);
+  } finally {
+    saveSoftwareConfigBtn.disabled = false;
+    saveSoftwareConfigBtn.textContent = 'Save';
+  }
+}
+
+async function loadStudyCodes() {
+  const payload = await api('/api/admin/study-codes');
+  studyCodes = Array.isArray(payload.studies) ? payload.studies : [];
+  renderStudyOptions();
+  renderGeneratedStudyStats();
+}
+
 function renderStudyOptions() {
   if (!studyCodes.length) {
-    generatedStudySelect.innerHTML = '<option value="">No study codes available</option>';
+    generatedStudySelect.innerHTML = '<option value="">No studies available</option>';
     generatedStudySelect.disabled = true;
     generateCodesBtn.disabled = true;
     return;
   }
   generatedStudySelect.disabled = false;
   generateCodesBtn.disabled = false;
-  generatedStudySelect.innerHTML = studyCodes
-    .map((study) => `<option value="${escapeHtml(study.code)}">${escapeHtml(study.code)}</option>`)
-    .join('');
+  generatedStudySelect.innerHTML = studyCodes.map((study) => {
+    const software = study.software_code ? ` [${study.software_code}]` : '';
+    const label = `${study.code}${software}`;
+    return `<option value="${escapeHtml(study.code)}">${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+function renderGeneratedStudyStats() {
+  if (!generatedCodeRows.length) {
+    generatedStudyStats.textContent = 'Created codes by study: none yet.';
+    return;
+  }
+  const counts = {};
+  for (const row of generatedCodeRows) {
+    const studyCode = (row.study_code || '').trim() || '(unassigned)';
+    counts[studyCode] = (counts[studyCode] || 0) + 1;
+  }
+  const parts = Object.entries(counts)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([studyCode, count]) => `${studyCode}: ${count}`);
+  generatedStudyStats.textContent = `Created codes by study (${generatedCodeRows.length} total): ${parts.join(' | ')}`;
 }
 
 function renderGeneratedCodeRows() {
@@ -67,16 +509,14 @@ function renderGeneratedCodeRows() {
     generatedRowsBody.innerHTML = '<tr><td colspan="6" class="footnote">No generated codes yet.</td></tr>';
     return;
   }
-
   const studyOptionsHtml = studyCodes
     .map((study) => `<option value="${escapeHtml(study.code)}">${escapeHtml(study.code)}</option>`)
     .join('');
-
   generatedRowsBody.innerHTML = generatedCodeRows.map((row, index) => `
     <tr>
       <td class="code">${escapeHtml(row.code)}</td>
       <td>
-        <select data-generated-index="${index}" data-generated-field="study" style="width:100%; border:1px solid rgba(255,255,255,0.16); border-radius:10px; background:rgba(255,255,255,0.04); color:var(--text); padding:8px 10px; font:inherit;">
+        <select data-generated-index="${index}" data-generated-field="study" class="table-select">
           ${studyOptionsHtml}
         </select>
       </td>
@@ -100,22 +540,18 @@ function renderGeneratedCodeRows() {
       select.value = generatedCodeRows[idx].study_code || '';
     }
     select.addEventListener('change', async () => {
-      const code = generatedCodeRows[idx] ? generatedCodeRows[idx].code : '';
-      const studyCode = select.value;
-      if (!code || !studyCode) {
+      const row = generatedCodeRows[idx];
+      if (!row || !row.code || !select.value) {
         return;
       }
       try {
         await api('/api/admin/generated-codes/update-study', {
           method: 'POST',
-          body: JSON.stringify({ code, study_code: studyCode }),
+          body: JSON.stringify({ code: row.code, study_code: select.value }),
         });
-        if (generatedCodeRows[idx]) {
-          generatedCodeRows[idx].study_code = studyCode;
-        }
-        renderGeneratedStudyStats();
+        row.study_code = select.value;
         generatedCodesError.textContent = '';
-        showToast(`Updated ${code}`);
+        renderGeneratedStudyStats();
       } catch (error) {
         generatedCodesError.textContent = error.message;
         showToast(error.message);
@@ -130,16 +566,15 @@ function renderGeneratedCodeRows() {
       if (!row || !row.code) {
         return;
       }
-      const nextGiven = checkbox.checked;
+      const nextValue = checkbox.checked;
       try {
         await api('/api/admin/generated-codes/update-given', {
           method: 'POST',
-          body: JSON.stringify({ code: row.code, given: nextGiven }),
+          body: JSON.stringify({ code: row.code, given: nextValue }),
         });
-        row.given = nextGiven;
-        generatedCodesError.textContent = '';
+        row.given = nextValue;
       } catch (error) {
-        checkbox.checked = !nextGiven;
+        checkbox.checked = !nextValue;
         generatedCodesError.textContent = error.message;
         showToast(error.message);
       }
@@ -160,8 +595,6 @@ function renderGeneratedCodeRows() {
         });
         generatedCodeRows.splice(idx, 1);
         renderGeneratedCodeRows();
-        generatedCodesError.textContent = '';
-        showToast(`Deleted ${row.code}`);
       } catch (error) {
         generatedCodesError.textContent = error.message;
         showToast(error.message);
@@ -178,54 +611,55 @@ function renderGeneratedCodeRows() {
       }
       try {
         await copyTextToClipboard(row.code);
-        generatedCodesError.textContent = '';
         showToast(`Copied ${row.code}`);
       } catch (_error) {
         generatedCodesError.textContent = 'Unable to copy automatically. Please copy manually.';
-        showToast('Copy failed');
       }
     });
   });
 }
 
-function renderGeneratedStudyStats() {
-  if (!generatedCodeRows.length) {
-    generatedStudyStats.textContent = 'Created codes by study: none yet.';
-    return;
+async function loadGeneratedCodes() {
+  generatedCodesError.textContent = '';
+  try {
+    const payload = await api('/api/admin/generated-codes');
+    generatedCodeRows = Array.isArray(payload.items) ? payload.items : [];
+  } catch (error) {
+    generatedCodesError.textContent = error.message;
+    generatedCodeRows = [];
   }
-
-  const counts = {};
-  for (const row of generatedCodeRows) {
-    const studyCode = (row.study_code || '').trim() || '(unassigned)';
-    counts[studyCode] = (counts[studyCode] || 0) + 1;
-  }
-
-  const parts = Object.entries(counts)
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([studyCode, count]) => `${studyCode}: ${count}`);
-  generatedStudyStats.textContent = `Created codes by study (${generatedCodeRows.length} total): ${parts.join(' | ')}`;
+  renderGeneratedCodeRows();
 }
 
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    await navigator.clipboard.writeText(text);
+async function generateCodes() {
+  const studyCode = generatedStudySelect.value;
+  const count = Number(generatedCountInput.value || '1');
+  if (!studyCode) {
+    generatedCodesError.textContent = 'Choose a study first.';
     return;
   }
-
-  const input = document.createElement('input');
-  input.value = text;
-  input.style.position = 'fixed';
-  input.style.left = '-9999px';
-  document.body.appendChild(input);
-  input.select();
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } finally {
-    document.body.removeChild(input);
+  if (!Number.isInteger(count) || count < 1 || count > 100) {
+    generatedCodesError.textContent = 'Count must be between 1 and 100.';
+    return;
   }
-  if (!ok) {
-    throw new Error('copy-failed');
+  generateCodesBtn.disabled = true;
+  const previousText = generateCodesBtn.textContent;
+  generateCodesBtn.textContent = 'Generating...';
+  try {
+    const payload = await api('/api/admin/generated-codes/generate', {
+      method: 'POST',
+      body: JSON.stringify({ study_code: studyCode, count }),
+    });
+    const createdCount = Array.isArray(payload.created_codes) ? payload.created_codes.length : 0;
+    generatedCodesError.textContent = '';
+    showToast(`Generated ${createdCount} code(s)`);
+    await loadGeneratedCodes();
+  } catch (error) {
+    generatedCodesError.textContent = error.message;
+    showToast(error.message);
+  } finally {
+    generateCodesBtn.disabled = false;
+    generateCodesBtn.textContent = previousText;
   }
 }
 
@@ -237,10 +671,8 @@ function escapeCsvValue(value) {
 function exportGeneratedCodesCsv() {
   if (!generatedCodeRows.length) {
     generatedCodesError.textContent = 'No generated codes to export.';
-    showToast('Nothing to export');
     return;
   }
-
   const header = ['code', 'study_code', 'given', 'used_count', 'created_at', 'last_used_at'];
   const lines = [header.join(',')];
   for (const row of generatedCodeRows) {
@@ -254,7 +686,6 @@ function exportGeneratedCodesCsv() {
     ];
     lines.push(cols.map(escapeCsvValue).join(','));
   }
-
   const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -265,7 +696,6 @@ function exportGeneratedCodesCsv() {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-  generatedCodesError.textContent = '';
   showToast('CSV exported');
 }
 
@@ -282,300 +712,43 @@ function buildInstanceUrl(item) {
   return url.toString();
 }
 
-function escapeHtml(value) {
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function renderAccessCodeRows() {
-  if (!accessCodeRows.length) {
-    accessCodeRowsBody.innerHTML = '<tr><td colspan="3" class="footnote">No rows yet. Click Add row.</td></tr>';
-    return;
-  }
-
-  accessCodeRowsBody.innerHTML = accessCodeRows.map((row, index) => `
-    <tr>
-      <td><input data-index="${index}" data-field="code" value="${escapeHtml(row.code)}" placeholder="Your access code"></td>
-      <td><input data-index="${index}" data-field="template" value="${escapeHtml(row.template)}" placeholder="A new file will be created"></td>
-      <td><button class="secondary" type="button" data-remove-index="${index}">Remove</button></td>
-    </tr>
-  `).join('');
-
-  accessCodeRowsBody.querySelectorAll('input[data-index]').forEach((input) => {
-    input.addEventListener('input', (event) => {
-      const idx = Number(event.target.getAttribute('data-index'));
-      const field = event.target.getAttribute('data-field');
-      if (!Number.isNaN(idx) && accessCodeRows[idx]) {
-        accessCodeRows[idx][field] = event.target.value;
-      }
-    });
-  });
-
-  accessCodeRowsBody.querySelectorAll('button[data-remove-index]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const idx = Number(button.getAttribute('data-remove-index'));
-      if (!Number.isNaN(idx)) {
-        accessCodeRows.splice(idx, 1);
-        renderAccessCodeRows();
-      }
-    });
-  });
-}
-
-function normalizeAccessCodeRows(rawJson) {
-  let parsed;
-  try {
-    parsed = JSON.parse(rawJson || '{}');
-  } catch (_error) {
-    parsed = {};
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return [];
-  }
-  return Object.entries(parsed).map(([code, value]) => {
-    let template = '';
-    if (typeof value === 'string') {
-      template = value;
-    } else if (value && typeof value === 'object') {
-      for (const key of ['template', 'template_uri', 'template_url', 'location', 'source']) {
-        if (typeof value[key] === 'string') {
-          template = value[key];
-          break;
-        }
-      }
-    }
-    return { code, template };
-  }).sort((a, b) => a.code.localeCompare(b.code));
-}
-
-function openAccessCodeModal() {
-  accessCodesModal.classList.add('open');
-  accessCodesError.textContent = '';
-  generatedCodesError.textContent = '';
-  switchAccessModalTab('study');
-  reloadAccessCodeRows();
-  loadGeneratedCodes();
-}
-
-function closeAccessCodeModal() {
-  accessCodesModal.classList.remove('open');
-}
-
-function addAccessCodeRow() {
-  accessCodeRows.push({ code: '', template: '' });
-  renderAccessCodeRows();
-}
-
-accessCodesModal.addEventListener('click', (event) => {
-  if (event.target === accessCodesModal) {
-    closeAccessCodeModal();
-  }
-});
-function showToast(message) {
-  toast.textContent = message;
-  toast.classList.add('visible');
-  clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toast.classList.remove('visible'), 2400);
-}
-
-async function api(path, options, timeoutMs = 8000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(path, {
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      ...options,
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-    let payload;
-    if (contentType.includes('application/json')) {
-      payload = await response.json();
-    } else {
-      payload = await response.text();
-    }
-
-    if (!response.ok) {
-      const message = typeof payload === 'object' && payload !== null
-        ? (payload.error || payload.message || `Request failed (${response.status})`)
-        : `Request failed (${response.status})`;
-      if (response.status === 401) {
-        window.location.href = '/admin/login';
-      }
-      throw new Error(message);
-    }
-
-    return typeof payload === 'object' && payload !== null ? payload : {};
-  } catch (error) {
-    if (error.name === 'AbortError') {
-      throw new Error(`Request timed out: ${path}`);
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function loadAccessCodes() {
-  accessCodesStatus.textContent = 'Loading access code document...';
-  try {
-    const payload = await api('/api/admin/access-codes');
-    accessCodeRows = normalizeAccessCodeRows(payload.raw_json || '{}\n');
-    renderAccessCodeRows();
-    accessCodesStatus.textContent = 'Access code document loaded.';
-  } catch (error) {
-    accessCodesStatus.textContent = `Access code document unavailable: ${error.message}`;
-    showToast(error.message);
-  }
-}
-
-async function loadStudyCodes() {
-  const payload = await api('/api/admin/study-codes');
-  studyCodes = Array.isArray(payload.studies) ? payload.studies : [];
-  renderStudyOptions();
-}
-
-async function loadGeneratedCodes() {
-  generatedCodesError.textContent = '';
-  try {
-    const payload = await api('/api/admin/generated-codes');
-    generatedCodeRows = Array.isArray(payload.items) ? payload.items : [];
-    renderGeneratedCodeRows();
-  } catch (error) {
-    generatedCodeRows = [];
-    renderGeneratedCodeRows();
-    generatedCodesError.textContent = error.message;
-    showToast(error.message);
-  }
-}
-
-async function reloadGeneratedCodes() {
-  await Promise.all([loadStudyCodes(), loadGeneratedCodes()]);
-}
-
-async function generateCodes() {
-  const studyCode = generatedStudySelect.value;
-  const count = Number(generatedCountInput.value || '1');
-  if (!studyCode) {
-    generatedCodesError.textContent = 'Choose a study code first.';
-    return;
-  }
-  if (!Number.isInteger(count) || count < 1 || count > 100) {
-    generatedCodesError.textContent = 'Count must be between 1 and 100.';
-    return;
-  }
-
-  generateCodesBtn.disabled = true;
-  const prevText = generateCodesBtn.textContent;
-  generateCodesBtn.textContent = 'Generating...';
-  try {
-    const payload = await api('/api/admin/generated-codes/generate', {
-      method: 'POST',
-      body: JSON.stringify({ study_code: studyCode, count }),
-    });
-    generatedCodesError.textContent = '';
-    const createdCount = Array.isArray(payload.created_codes) ? payload.created_codes.length : 0;
-    showToast(`Generated ${createdCount} code(s)`);
-    await loadGeneratedCodes();
-  } catch (error) {
-    generatedCodesError.textContent = error.message;
-    showToast(error.message);
-  } finally {
-    generateCodesBtn.disabled = false;
-    generateCodesBtn.textContent = prevText;
-  }
-}
-
-async function reloadAccessCodeRows() {
-  await Promise.all([loadAccessCodes(), loadStudyCodes()]);
-}
-
-async function saveAccessCodes() {
-  const configObject = {};
-  const seenCodes = new Set();
-  for (const row of accessCodeRows) {
-    const code = row.code.trim();
-    const template = row.template.trim();
-    if (!code) {
-      continue;
-    }
-    if (seenCodes.has(code)) {
-      const message = `Duplicate access code: ${code}`;
-      accessCodesError.textContent = message;
-      showToast(message);
-      return;
-    }
-    seenCodes.add(code);
-    configObject[code] = { template: template || null };
-  }
-
-  if (!Object.keys(configObject).length) {
-    const message = 'Add at least one access code before saving.';
-    accessCodesError.textContent = message;
-    showToast(message);
-    return;
-  }
-
-  accessCodesError.textContent = '';
-  saveAccessCodesBtn.disabled = true;
-  saveAccessCodesBtn.textContent = 'Saving...';
-  try {
-    const payload = await api('/api/admin/access-codes', {
-      method: 'POST',
-      body: JSON.stringify({ raw_json: JSON.stringify(configObject, null, 2) }),
-    });
-    accessCodeRows = normalizeAccessCodeRows(payload.raw_json || '{}\n');
-    renderAccessCodeRows();
-    accessCodesStatus.textContent = `Saved ${payload.count} access code(s).`;
-    showToast('Access codes saved');
-  } catch (error) {
-    accessCodesError.textContent = error.message;
-    showToast(error.message);
-  } finally {
-    saveAccessCodesBtn.disabled = false;
-    saveAccessCodesBtn.textContent = 'Save';
-  }
-}
-
 function statusClass(status) {
   if (status === 'running') return 'running';
   if (status === 'starting') return 'starting';
+  if (status === 'stopping') return 'stopping';
   return 'exited';
 }
 
 function renderCards(items) {
   cards.innerHTML = '';
   if (!items.length) {
-    cards.innerHTML = '<div class="empty">No plainbook instances yet. Start one to create its own session and UI.</div>';
+    cards.innerHTML = '<div class="empty">No instances yet. Launch from the participant page with an access code.</div>';
     return;
   }
-
   for (const item of items) {
     const displayUrl = buildInstanceUrl(item);
+    const paramsPreview = item.launch_parameters && Object.keys(item.launch_parameters).length
+      ? escapeHtml(JSON.stringify(item.launch_parameters))
+      : '-';
     const card = document.createElement('article');
     card.className = 'card';
     card.innerHTML = `
       <div>
-        <h3>${item.id}</h3>
-        <div class="meta">Notebook: ${item.notebook_path}</div>
-        <div class="meta">Port: ${item.port} · Started: ${item.created_at_label}</div>
-        <div class="meta">Code: ${item.launch_code || '-'}</div>
-          <div class="meta">Study: ${item.study_code || '-'}</div>
+        <h3>${escapeHtml(item.id)}</h3>
+        <div class="meta">Software: ${escapeHtml(item.software_name || item.software_code || 'mux')}</div>
+        <div class="meta">Study: ${escapeHtml(item.study_code || '-')} · Code: ${escapeHtml(item.launch_code || '-')}</div>
+        <div class="meta">Port: ${escapeHtml(String(item.port || '-'))} · Started: ${escapeHtml(item.created_at_label || '-')}</div>
+        <div class="meta">Parameters: ${paramsPreview}</div>
         <div class="meta">PID: ${item.pid || '-'} · CPU: ${item.usage ? item.usage.cpu_percent + '%' : 'n/a'} · RAM: ${item.usage ? item.usage.memory_mb + ' MB' : 'n/a'}</div>
-        ${item.exit_code !== null ? `<div class="meta">Exit code: ${item.exit_code}</div>` : ''}
+        ${item.exit_code !== null ? `<div class="meta">Exit code: ${escapeHtml(String(item.exit_code))}</div>` : ''}
       </div>
       <div>
-        <div class="status ${statusClass(item.status || 'starting')}">${item.status || 'starting'}</div>
-        <div class="meta" style="margin-top: 8px;">${displayUrl || 'Waiting for plainbook to print its URL...'}</div>
+        <div class="status ${statusClass(item.status || 'starting')}">${escapeHtml(item.status || 'starting')}</div>
+        <div class="meta" style="margin-top: 8px;">${escapeHtml(displayUrl || 'Waiting for service...')}</div>
       </div>
       <div class="actions">
-        <button class="secondary" ${item.public_url ? '' : 'disabled'} data-open="${item.id}">Open</button>
-        <button class="secondary" data-stop="${item.id}" data-backend-ref="${item.backend_ref || ''}">Stop</button>
+        <button class="secondary" ${item.public_url ? '' : 'disabled'} data-open="${escapeHtml(item.id)}">Open</button>
+        <button class="secondary" data-stop="${escapeHtml(item.id)}" data-backend-ref="${escapeHtml(item.backend_ref || '')}">Stop</button>
       </div>
     `;
     cards.appendChild(card);
@@ -583,21 +756,24 @@ function renderCards(items) {
 
   cards.querySelectorAll('[data-open]').forEach((button) => {
     button.addEventListener('click', () => {
-      const item = items.find((row) => row.id === button.getAttribute('data-open'));
-      if (item && item.public_url) {
-        const targetUrl = buildInstanceUrl(item);
-        if (targetUrl) {
-          window.location.replace(targetUrl);
-        }
+      const id = button.getAttribute('data-open');
+      const item = items.find((row) => row.id === id);
+      if (!item || !item.public_url) {
+        return;
+      }
+      const targetUrl = buildInstanceUrl(item);
+      if (targetUrl) {
+        window.location.replace(targetUrl);
       }
     });
   });
 
   cards.querySelectorAll('[data-stop]').forEach((button) => {
     button.addEventListener('click', async () => {
+      const id = button.getAttribute('data-stop') || '';
+      const backendRef = button.getAttribute('data-backend-ref') || '';
       try {
-        const backendRef = button.getAttribute('data-backend-ref') || '';
-        await api(`/api/sessions/${button.getAttribute('data-stop')}/stop`, {
+        await api(`/api/sessions/${id}/stop`, {
           method: 'POST',
           body: JSON.stringify({ backend_ref: backendRef }),
         });
@@ -621,6 +797,7 @@ async function refreshSessions() {
     statTotal.textContent = String(items.length);
     statRunning.textContent = String(items.filter((item) => item.status === 'running' || item.status === 'starting').length);
     lastRefresh.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+
     if (usagePayload && usagePayload.mux) {
       systemUsage.textContent = `Mux usage: PID ${usagePayload.mux.pid} · CPU ${usagePayload.mux.cpu_percent}% · RAM ${usagePayload.mux.memory_mb} MB`;
     } else {
@@ -640,23 +817,19 @@ async function refreshSessions() {
       deleteRuntimeBtn.disabled = true;
       deleteRuntimeBtn.title = 'Runtime status unavailable';
     }
+
     stopAllBtn.disabled = items.length === 0;
-    if (items.length) {
-      launchCommand.textContent = `Latest launch: ${buildInstanceUrl(items[0]) || 'starting...'}`;
-    } else {
-      launchCommand.textContent = 'Latest launch: none';
-    }
+    launchCommand.textContent = items.length
+      ? `Latest launch: ${buildInstanceUrl(items[0]) || 'starting...'}`
+      : 'Latest launch: none';
   } catch (error) {
     lastRefresh.textContent = 'Update failed';
-    systemUsage.textContent = 'Mux usage: unavailable';
-    totalUsage.textContent = 'Total usage: unavailable';
-    runtimeSizeText.textContent = 'Runtime folder size: unavailable';
     showToast(error.message);
   }
 }
 
 async function stopAllInstances() {
-  const confirmed = window.confirm('Stop all will stop every current plainbook instance. Continue?');
+  const confirmed = window.confirm('Stop all will stop every running instance. Continue?');
   if (!confirmed) {
     return;
   }
@@ -693,7 +866,33 @@ async function deleteRuntimeFiles() {
   }
 }
 
-loadAccessCodes();
-loadStudyCodes();
-refreshSessions();
+reloadStudyConfigBtn.addEventListener('click', () => { loadStudyConfig(); });
+saveStudyConfigBtn.addEventListener('click', () => { saveStudyConfig(); });
+reloadSoftwareConfigBtn.addEventListener('click', () => { loadSoftwareConfig(); });
+saveSoftwareConfigBtn.addEventListener('click', () => { saveSoftwareConfig(); });
+generateCodesBtn.addEventListener('click', () => { generateCodes(); });
+document.getElementById('reload-generated-codes-btn').addEventListener('click', () => { loadGeneratedCodes(); });
+document.getElementById('export-generated-codes-btn').addEventListener('click', () => { exportGeneratedCodesCsv(); });
+stopAllBtn.addEventListener('click', () => { stopAllInstances(); });
+deleteRuntimeBtn.addEventListener('click', () => { deleteRuntimeFiles(); });
+document.getElementById('refresh-sessions-btn').addEventListener('click', () => { refreshSessions(); });
+newStudyAddBtn.addEventListener('click', () => { addOrUpdateStudyFromForm(); });
+newStudyResetBtn.addEventListener('click', () => { resetGuidedStudyForm(); });
+studyConfigEditor.addEventListener('input', () => { scheduleSchemaRefresh(); });
+softwareConfigEditor.addEventListener('input', () => { scheduleSchemaRefresh(); });
+
+resetGuidedStudyForm();
+refreshSchemaHelpPanel();
+refreshGuidedSoftwareOptions();
+
+Promise.all([
+  loadStudyConfig(),
+  loadSoftwareConfig(),
+  loadStudyCodes(),
+  loadGeneratedCodes(),
+  refreshSessions(),
+]).catch((error) => {
+  showToast(error.message);
+});
+
 setInterval(refreshSessions, 3000);

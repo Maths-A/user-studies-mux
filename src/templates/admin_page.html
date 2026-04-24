@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Plainbook Mux</title>
+  <title>User Study Multiplexer</title>
   <link rel="stylesheet" href="/static/css/admin.css">
   <script src="/static/js/admin.js" defer></script>
 </head>
@@ -11,25 +11,25 @@
   <div class="wrap">
     <section class="hero">
       <div class="panel hero-copy">
-        <div class="eyebrow">Bottle launcher</div>
-        <h1>Plainbook Mux</h1>
+        <div class="eyebrow">Control plane</div>
+        <h1>User Study Multiplexer</h1>
         <p class="lede">
-          Start a fresh plainbook instance every time you click Start. Each launch gets its own notebook file,
-          process, and front-end URL.
+          Configure study definitions, map them to software profiles, generate participant access codes, and monitor running instances.
         </p>
         <div class="stats">
           <div class="stat"><strong id="stat-total">0</strong><span>Total launches</span></div>
           <div class="stat"><strong id="stat-running">0</strong><span>Running now</span></div>
+          <div class="stat"><strong id="last-refresh">Not refreshed yet</strong><span>Last update</span></div>
         </div>
       </div>
       <div class="panel hero-actions">
         <div class="launch-card">
           <p>
-            This admin dashboard shows all launched sessions and lets you open or stop each process.
+            Admin dashboard for generalized software study orchestration.
           </p>
           <div class="button-row">
-            <button class="secondary" onclick="refreshSessions()">Refresh</button>
-            <button class="secondary" type="button" onclick="openAccessCodeModal()">Manage access codes</button>
+            <button class="secondary" id="refresh-sessions-btn" type="button">Refresh</button>
+            <button class="secondary" id="stop-all-btn" type="button">Stop all</button>
             <a class="secondary" href="/admin/logout" style="text-decoration:none;display:inline-flex;align-items:center;">Logout</a>
           </div>
         </div>
@@ -39,110 +39,175 @@
           <div class="code" id="total-usage" style="margin-top:8px;">Total usage: loading...</div>
           <div class="code" id="runtime-size" style="margin-top:8px; display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
             <span id="runtime-size-text">Runtime folder size: loading...</span>
-            <button class="secondary" id="delete-runtime-btn" onclick="deleteRuntimeFiles()">Delete runtime files</button>
+            <button class="secondary" id="delete-runtime-btn" type="button">Delete runtime files</button>
           </div>
-          <div class="footnote">Instances are tracked in memory while this launcher process is running.</div>
         </div>
       </div>
     </section>
 
-    <section class="panel" style="margin-top: 20px; padding: 20px; display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
-      <div>
-        <h2 style="margin:0 0 6px;">Access Codes</h2>
-        <p id="access-codes-status" style="margin:0; color: var(--muted);">Manage study templates and generate participant-specific access codes.</p>
+    <section class="guide-grid">
+      <article class="panel guide-panel">
+        <div class="list-header" style="margin-bottom: 10px;">
+          <div>
+            <h2>Guided New Study</h2>
+            <p>Create or update a study entry without hand-editing JSON.</p>
+          </div>
+          <div class="button-row">
+            <button class="secondary" id="new-study-reset-btn" type="button">Reset</button>
+            <button class="primary" id="new-study-add-btn" type="button">Add or Update</button>
+          </div>
+        </div>
+        <div class="footnote" id="new-study-status" style="margin-bottom:10px;">Fill the form and insert a study entry into the Study Definitions editor.</div>
+        <div class="guide-form-grid">
+          <label class="guide-field">
+            Study code
+            <input id="new-study-code" class="table-input" type="text" placeholder="study-alpha">
+          </label>
+          <label class="guide-field">
+            Study name
+            <input id="new-study-name" class="table-input" type="text" placeholder="Alpha usability run">
+          </label>
+          <label class="guide-field">
+            Software profile
+            <select id="new-study-software" class="table-select"></select>
+          </label>
+          <label class="guide-field">
+            Template location
+            <input id="new-study-template" class="table-input" type="text" placeholder="gs://bucket/path/template.plnb">
+          </label>
+          <label class="guide-field">
+            Public URL path (optional)
+            <input id="new-study-public-path" class="table-input" type="text" placeholder="/">
+          </label>
+          <label class="guide-field">
+            Healthcheck path (optional)
+            <input id="new-study-health-path" class="table-input" type="text" placeholder="/health">
+          </label>
+          <label class="guide-field guide-field-wide">
+            Parameters JSON object
+            <textarea id="new-study-parameters" class="table-input guide-textarea" spellcheck="false" placeholder="{&#10;  &quot;mode&quot;: &quot;expert&quot;,&#10;  &quot;region&quot;: &quot;us-west&quot;&#10;}"></textarea>
+          </label>
+          <label class="guide-field guide-field-wide">
+            Environment JSON object
+            <textarea id="new-study-environment" class="table-input guide-textarea" spellcheck="false" placeholder="{&#10;  &quot;FEATURE_FLAG&quot;: &quot;true&quot;&#10;}"></textarea>
+          </label>
+          <label class="guide-field guide-field-wide">
+            Command override (optional string or JSON array)
+            <textarea id="new-study-command" class="table-input guide-textarea" spellcheck="false" placeholder="[&quot;python&quot;, &quot;app.py&quot;, &quot;--port&quot;, &quot;{{port}}&quot;]"></textarea>
+          </label>
+        </div>
+      </article>
+
+      <article class="panel guide-panel">
+        <div class="list-header" style="margin-bottom: 10px;">
+          <div>
+            <h2>Schema and Template Help</h2>
+            <p>Live summary from current editor content.</p>
+          </div>
+        </div>
+        <div id="schema-live-summary" class="footnote" style="margin-bottom:10px;">Parsing editors...</div>
+
+        <div class="schema-block">
+          <h3>Template Variables</h3>
+          <div id="schema-template-vars" class="schema-pill-list"></div>
+        </div>
+
+        <div class="schema-two-col">
+          <div class="schema-block">
+            <h3>Study Fields Detected</h3>
+            <div id="schema-study-fields" class="schema-pill-list"></div>
+          </div>
+          <div class="schema-block">
+            <h3>Software Fields Detected</h3>
+            <div id="schema-software-fields" class="schema-pill-list"></div>
+          </div>
+        </div>
+
+        <div class="schema-block">
+          <h3>Software Codes Detected</h3>
+          <div id="schema-software-codes" class="schema-pill-list"></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="config-grid">
+      <article class="panel config-panel">
+        <div class="list-header" style="margin-bottom: 10px;">
+          <div>
+            <h2>Study Definitions</h2>
+            <p>Defines study codes, mapped software, templates, parameters, and per-study overrides.</p>
+          </div>
+          <div class="button-row">
+            <button class="secondary" id="reload-study-config-btn" type="button">Reload</button>
+            <button class="primary" id="save-study-config-btn" type="button">Save</button>
+          </div>
+        </div>
+        <div class="footnote" id="study-config-status" style="margin-bottom:10px;">Loading study definitions...</div>
+        <textarea id="study-config-editor" class="json-editor" spellcheck="false"></textarea>
+      </article>
+
+      <article class="panel config-panel">
+        <div class="list-header" style="margin-bottom: 10px;">
+          <div>
+            <h2>Software Catalog</h2>
+            <p>Defines software runtimes and launch command templates used by studies.</p>
+          </div>
+          <div class="button-row">
+            <button class="secondary" id="reload-software-config-btn" type="button">Reload</button>
+            <button class="primary" id="save-software-config-btn" type="button">Save</button>
+          </div>
+        </div>
+        <div class="footnote" id="software-config-status" style="margin-bottom:10px;">Loading software catalog...</div>
+        <textarea id="software-config-editor" class="json-editor" spellcheck="false"></textarea>
+      </article>
+    </section>
+
+    <section class="panel list-panel">
+      <div class="list-header">
+        <div>
+          <h2>Generated Access Codes</h2>
+          <p>Create participant-specific codes linked to study definitions.</p>
+        </div>
       </div>
-      <button class="primary" type="button" onclick="openAccessCodeModal()">Open editor</button>
+      <div id="generated-codes-error" class="footnote" style="margin: 0 0 10px;"></div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom: 12px;">
+        <label style="margin:0; min-width:220px;">
+          Study code
+          <select id="generated-study-select" class="table-select"></select>
+        </label>
+        <label style="margin:0; min-width:110px;">
+          Count
+          <input id="generated-count" type="number" min="1" max="100" value="1" class="table-input">
+        </label>
+        <button class="primary" type="button" id="generate-codes-btn">Generate</button>
+        <button class="secondary" type="button" id="reload-generated-codes-btn">Reload</button>
+        <button class="secondary" type="button" id="export-generated-codes-btn">Export CSV</button>
+      </div>
+      <div id="generated-study-stats" class="footnote" style="margin: 0 0 12px;"></div>
+      <table class="rows-table">
+        <thead>
+          <tr>
+            <th style="width:24%;">Generated code</th>
+            <th style="width:24%;">Study code</th>
+            <th style="width:10%;">Given</th>
+            <th style="width:12%;">Used</th>
+            <th>Created</th>
+            <th style="width:180px;">Action</th>
+          </tr>
+        </thead>
+        <tbody id="generated-code-rows"></tbody>
+      </table>
     </section>
 
     <section class="panel list-panel">
       <div class="list-header">
         <div>
           <h2>Instances</h2>
-          <p>Each row points to a separate plainbook process and notebook file.</p>
-        </div>
-        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-          <button class="secondary" id="stop-all-btn" onclick="stopAllInstances()">Stop all</button>
-          <p id="last-refresh">Not refreshed yet</p>
+          <p>Running and historical launches across all software profiles.</p>
         </div>
       </div>
       <div id="cards" class="cards"></div>
     </section>
-  </div>
-  <dialog id="access-codes-modal" class="modal-backdrop" aria-modal="true">
-    <div class="modal">
-      <div class="modal-header">
-        <h3>Access Code Management</h3>
-        <button class="secondary" type="button" onclick="closeAccessCodeModal()">Close</button>
-      </div>
-      <div class="tab-bar">
-        <button type="button" class="tab-btn active" id="tab-btn-study" onclick="switchAccessModalTab('study')">Study Templates</button>
-        <button type="button" class="tab-btn" id="tab-btn-generated" onclick="switchAccessModalTab('generated')">Generated Codes</button>
-      </div>
-
-      <div id="tab-panel-study" class="tab-panel active">
-        <p class="footnote" style="margin: 0 0 10px;">Manage user-study codes and their template locations.</p>
-        <div id="access-codes-error" class="footnote" style="margin: 0 0 10px;"></div>
-        <table class="rows-table">
-          <thead>
-            <tr>
-              <th style="width:30%;">Study code</th>
-              <th>Template location</th>
-              <th style="width:100px;">Action</th>
-            </tr>
-          </thead>
-          <tbody id="access-code-rows"></tbody>
-        </table>
-        <div class="modal-actions">
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="ghost" type="button" onclick="addAccessCodeRow()">Add row</button>
-            <button class="secondary" type="button" onclick="reloadAccessCodeRows()">Reload</button>
-          </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="secondary" type="button" onclick="closeAccessCodeModal()">Cancel</button>
-            <button class="primary" type="button" id="save-access-codes-btn" onclick="saveAccessCodes()">Save</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="tab-panel-generated" class="tab-panel">
-        <p class="footnote" style="margin: 0 0 10px;">Generate unique participant codes and map each one to a study template.</p>
-        <div id="generated-codes-error" class="footnote" style="margin: 0 0 10px;"></div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom: 12px;">
-          <label style="margin:0; min-width:200px;">
-            Study code
-            <select id="generated-study-select" style="width:100%; border:1px solid rgba(255,255,255,0.16); border-radius:10px; background:rgba(255,255,255,0.04); color:var(--text); padding:8px 10px; font:inherit;"></select>
-          </label>
-          <label style="margin:0; min-width:110px;">
-            Count
-            <input id="generated-count" type="number" min="1" max="100" value="1" style="width:100%; border:1px solid rgba(255,255,255,0.16); border-radius:10px; background:rgba(255,255,255,0.04); color:var(--text); padding:8px 10px; font:inherit;">
-          </label>
-          <button class="primary" type="button" id="generate-codes-btn" onclick="generateCodes()">Generate</button>
-          <button class="secondary" type="button" onclick="reloadGeneratedCodes()">Reload</button>
-          <button class="secondary" type="button" onclick="exportGeneratedCodesCsv()">Export CSV</button>
-        </div>
-        <div id="generated-study-stats" class="footnote" style="margin: 0 0 12px;"></div>
-
-        <table class="rows-table">
-          <thead>
-            <tr>
-              <th style="width:24%;">Generated code</th>
-              <th style="width:24%;">Study code</th>
-              <th style="width:10%;">Given</th>
-              <th style="width:12%;">Used</th>
-              <th>Created</th>
-              <th style="width:180px;">Action</th>
-            </tr>
-          </thead>
-          <tbody id="generated-code-rows"></tbody>
-        </table>
-        <div class="modal-actions">
-          <div></div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="secondary" type="button" onclick="closeAccessCodeModal()">Close</button>
-          </div>
-        </div>
-      </div>
-    </div>
   </div>
   <div id="toast" class="toast"></div>
 </body>

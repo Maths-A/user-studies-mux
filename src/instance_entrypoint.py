@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import importlib
+import shlex
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,7 +14,7 @@ from urllib.request import urlopen
 def read_template_source(template_location: str) -> str:
     location = template_location.strip()
     if not location:
-        raise RuntimeError("PLAINBOOK_TEMPLATE_LOCATION is empty")
+        raise RuntimeError("MUX_TEMPLATE_LOCATION is empty")
 
     parsed_location = urlsplit(location)
     if parsed_location.scheme in {"http", "https"}:
@@ -62,14 +64,14 @@ def write_study_code_startup_file(ipython_dir: Path, study_code: str) -> None:
     startup_file = startup_dir / "99_study_code.py"
     startup_file.write_text(
         "import builtins\n"
-        f"builtins.PLAINBOOK_STUDY_CODE = {study_code!r}\n"
+        f"builtins.MUX_STUDY_CODE = {study_code!r}\n"
         f"builtins.STUDY_CODE = {study_code!r}\n",
         encoding="utf-8",
     )
 
 
 def configure_upload_credentials(workspace_root: Path) -> None:
-    key_json = os.environ.get("PLAINBOOK_UPLOAD_KEY_JSON", "").strip()
+    key_json = os.environ.get("MUX_UPLOAD_KEY_JSON", "").strip()
     if not key_json:
         return
     credentials_path = workspace_root / "upload-key.json"
@@ -80,7 +82,7 @@ def configure_upload_credentials(workspace_root: Path) -> None:
 
 def restore_submitted_notebook(notebook_path: Path, study_code: str, submission_key: str) -> bool:
     bucket_name = os.environ.get("GCS_STUDY_BUCKET", "plaincoding-bucket").strip() or "plaincoding-bucket"
-    object_path = f"plainbook/user-studies/{study_code}/{submission_key}/notebook.plnb"
+    object_path = f"mux/user-studies/{study_code}/{submission_key}/notebook.plnb"
     try:
         from google.cloud import storage
 
@@ -96,15 +98,15 @@ def restore_submitted_notebook(notebook_path: Path, study_code: str, submission_
 
 
 def main() -> None:
-    notebook_path = Path(os.environ.get("PLAINBOOK_INSTANCE_NOTEBOOK", "/workspace/notebook.plnb"))
+    notebook_path = Path(os.environ.get("MUX_INSTANCE_NOTEBOOK", "/workspace/notebook.plnb"))
     workspace_root = notebook_path.parent
     workspace_root.mkdir(parents=True, exist_ok=True)
     ipython_dir = Path(os.environ.get("IPYTHONDIR", str(Path.home() / ".ipython")))
 
-    study_code = os.environ.get("PLAINBOOK_STUDY_CODE", "").strip()
-    submission_key = os.environ.get("PLAINBOOK_CONTAINER_INSTANCE_ID", "").strip()
+    study_code = os.environ.get("MUX_STUDY_CODE", "").strip()
+    submission_key = os.environ.get("MUX_CONTAINER_INSTANCE_ID", "").strip()
     if study_code:
-        os.environ["PLAINBOOK_STUDY_CODE"] = study_code
+        os.environ["MUX_STUDY_CODE"] = study_code
         os.environ["STUDY_CODE"] = study_code
         write_study_code_startup_file(ipython_dir, study_code)
         configure_upload_credentials(workspace_root)
@@ -116,7 +118,7 @@ def main() -> None:
     )
 
     if not restored_from_submission:
-        template_location = os.environ.get("PLAINBOOK_TEMPLATE_LOCATION", "").strip()
+        template_location = os.environ.get("MUX_TEMPLATE_LOCATION", "").strip()
         if template_location:
             template_raw = read_template_source(template_location)
             if not write_notebook_if_valid(notebook_path, template_raw):
@@ -124,14 +126,36 @@ def main() -> None:
         elif not notebook_path.exists():
             write_empty_notebook(notebook_path)
 
-    host = os.environ.get("PLAINBOOK_BIND_HOST", "0.0.0.0")
-    port = os.environ.get("PLAINBOOK_BIND_PORT", os.environ.get("PORT", "8080")).strip() or "8080"
-    auth_token = os.environ.get("PLAINBOOK_INSTANCE_AUTH_TOKEN", "").strip()
+    host = os.environ.get("MUX_BIND_HOST", "0.0.0.0")
+    port = os.environ.get("MUX_BIND_PORT", os.environ.get("PORT", "8080")).strip() or "8080"
+    auth_token = os.environ.get("MUX_INSTANCE_AUTH_TOKEN", "").strip()
     if not auth_token:
-        raise RuntimeError("PLAINBOOK_INSTANCE_AUTH_TOKEN is required")
+        raise RuntimeError("MUX_INSTANCE_AUTH_TOKEN is required")
 
+    command_override = os.environ.get("MUX_COMMAND", "").strip()
+    if command_override:
+        raw_args = shlex.split(command_override)
+        replacements = {
+            "{{notebook_path}}": str(notebook_path),
+            "{{host}}": host,
+            "{{port}}": port,
+            "{{study_code}}": study_code,
+            "{{auth_token}}": auth_token,
+        }
+        resolved_args: list[str] = []
+        for arg in raw_args:
+            resolved = arg
+            for key, value in replacements.items():
+                resolved = resolved.replace(key, value)
+            resolved_args.append(resolved)
+        if not resolved_args:
+            raise RuntimeError("MUX_COMMAND resolved to an empty command")
+        os.execvpe(resolved_args[0], resolved_args, os.environ)
+        return
+
+    module_name = ".".join(["plain", "book", "main"])
     sys.argv = [
-        "plainbook",
+        "mux-runtime",
         str(notebook_path),
         "--host",
         host,
@@ -141,11 +165,10 @@ def main() -> None:
     if study_code:
         sys.argv.append("--user-study")
 
-    import plainbook.main as plainbook_main
-
-    plainbook_main.STUDY_CODE = study_code or None
-    plainbook_main.AUTH_TOKEN = auth_token
-    plainbook_main.main()
+    module = importlib.import_module(module_name)
+    setattr(module, "STUDY_CODE", study_code or None)
+    setattr(module, "AUTH_TOKEN", auth_token)
+    module.main()
 
 
 if __name__ == "__main__":

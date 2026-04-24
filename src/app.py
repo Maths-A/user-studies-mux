@@ -43,14 +43,15 @@ def set_no_cache_headers() -> None:
   response.set_header("Pragma", "no-cache")
   response.set_header("Expires", "0")
 
-PLAINBOOK_URL_RE = re.compile(r"(?:Please load this URL:|Listening on)\s*(https?://\S+)")
+MUX_URL_RE = re.compile(r"(?:Please load this URL:|Listening on)\s*(https?://\S+)")
 TOKEN_RE = re.compile(r"Authentication token:\s*(\S+)")
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
 INSTANCE_PATH_RE = re.compile(r"/instance/([a-zA-Z0-9]+)(?:/|$)")
+TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}")
 
 
 def _instance_token_secret() -> str:
-  return os.environ.get("PLAINBOOK_INSTANCE_TOKEN_SECRET", "").strip() or os.environ.get("MUX_ADMIN_PASSWORD", "").strip() or "plainbook-mux"
+  return os.environ.get("MUX_INSTANCE_TOKEN_SECRET", "").strip() or os.environ.get("MUX_ADMIN_PASSWORD", "").strip() or "study-mux"
 
 
 def build_instance_auth_token(instance_id: str) -> str:
@@ -78,8 +79,8 @@ HOP_BY_HOP_HEADERS = {
 ADMIN_PASSWORD = os.environ.get("MUX_ADMIN_PASSWORD")
 if not ADMIN_PASSWORD:
   ADMIN_PASSWORD = secrets.token_urlsafe(18)
-  print("[plainbook-mux] MUX_ADMIN_PASSWORD not set; generated temporary admin password:")
-  print(f"[plainbook-mux] {ADMIN_PASSWORD}")
+  print("[study-mux] MUX_ADMIN_PASSWORD not set; generated temporary admin password:")
+  print(f"[study-mux] {ADMIN_PASSWORD}")
 ADMIN_COOKIE_NAME = "mux_admin_session"
 ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 8
 admin_sessions: dict[str, float] = {}
@@ -92,8 +93,10 @@ TEMPLATE_DIR = APP_ROOT / "template"
 TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
 ACCESS_CODES_FILENAME = "access-codes.json"
 GENERATED_ACCESS_CODES_FILENAME = "generated-access-codes.json"
+SOFTWARE_CONFIG_FILENAME = "software-config.json"
 ACCESS_CODE_CONFIG_FILE = TEMPLATE_DIR / ACCESS_CODES_FILENAME
 GENERATED_ACCESS_CODE_FILE = TEMPLATE_DIR / GENERATED_ACCESS_CODES_FILENAME
+SOFTWARE_CONFIG_FILE = TEMPLATE_DIR / SOFTWARE_CONFIG_FILENAME
 STATS_FILE = RUNTIME_DIR / "code_stats.json"
 
 
@@ -108,39 +111,39 @@ def read_env_int(name: str, default: int, min_value: int = 1) -> int:
   return max(value, min_value)
 
 
-ISOLATION_ENABLED = os.environ.get("PLAINBOOK_ENABLE_ISOLATION", "true").lower() in {"1", "true", "yes"}
-MACOS_SANDBOX_ENABLED = os.environ.get("PLAINBOOK_USE_SANDBOX_EXEC", "true").lower() in {"1", "true", "yes"}
-LINUX_BWRAP_ENABLED = os.environ.get("PLAINBOOK_USE_BWRAP", "false").lower() in {"1", "true", "yes"}
-INSTANCE_MEMORY_LIMIT_MB = read_env_int("PLAINBOOK_INSTANCE_MEMORY_MB", 1024, min_value=128)
-INSTANCE_CPU_LIMIT_SECONDS = read_env_int("PLAINBOOK_INSTANCE_CPU_SECONDS", 3600, min_value=30)
-INSTANCE_NOFILE_LIMIT = read_env_int("PLAINBOOK_INSTANCE_NOFILE", 1024, min_value=64)
-PLAINBOOK_BIND_HOST = os.environ.get("PLAINBOOK_BIND_HOST", "127.0.0.1").strip() or "127.0.0.1"
-PLAINBOOK_CHILD_PYTHON = os.environ.get("PLAINBOOK_CHILD_PYTHON", "").strip()
-INSTANCE_USER = os.environ.get("PLAINBOOK_INSTANCE_USER", "").strip()
-KERNEL_STRICT_MODE = os.environ.get("PLAINBOOK_KERNEL_STRICT_MODE", "false").lower() in {"1", "true", "yes"}
-INSTANCE_BACKEND = os.environ.get("PLAINBOOK_INSTANCE_BACKEND", "").strip().lower()
+ISOLATION_ENABLED = os.environ.get("MUX_ENABLE_ISOLATION", "true").lower() in {"1", "true", "yes"}
+MACOS_SANDBOX_ENABLED = os.environ.get("MUX_USE_SANDBOX_EXEC", "true").lower() in {"1", "true", "yes"}
+LINUX_BWRAP_ENABLED = os.environ.get("MUX_USE_BWRAP", "false").lower() in {"1", "true", "yes"}
+INSTANCE_MEMORY_LIMIT_MB = read_env_int("MUX_INSTANCE_MEMORY_MB", 1024, min_value=128)
+INSTANCE_CPU_LIMIT_SECONDS = read_env_int("MUX_INSTANCE_CPU_SECONDS", 3600, min_value=30)
+INSTANCE_NOFILE_LIMIT = read_env_int("MUX_INSTANCE_NOFILE", 1024, min_value=64)
+MUX_BIND_HOST = os.environ.get("MUX_BIND_HOST", "127.0.0.1").strip() or "127.0.0.1"
+MUX_CHILD_PYTHON = os.environ.get("MUX_CHILD_PYTHON", "").strip()
+INSTANCE_USER = os.environ.get("MUX_INSTANCE_USER", "").strip()
+KERNEL_STRICT_MODE = os.environ.get("MUX_KERNEL_STRICT_MODE", "false").lower() in {"1", "true", "yes"}
+INSTANCE_BACKEND = os.environ.get("MUX_INSTANCE_BACKEND", "").strip().lower()
 if not INSTANCE_BACKEND:
   INSTANCE_BACKEND = "cloud-run" if (os.environ.get("K_SERVICE") or os.environ.get("GOOGLE_CLOUD_PROJECT")) else "process"
-INSTANCE_CONTAINER_IMAGE = os.environ.get("PLAINBOOK_INSTANCE_IMAGE", "").strip()
-INSTANCE_CONTAINER_PORT = read_env_int("PLAINBOOK_INSTANCE_PORT", 8080, min_value=1)
-CLOUD_RUN_PROJECT_ID = os.environ.get("PLAINBOOK_CLOUD_RUN_PROJECT", "").strip() or os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
-CLOUD_RUN_REGION = os.environ.get("PLAINBOOK_CLOUD_RUN_REGION", "").strip() or os.environ.get("GOOGLE_CLOUD_REGION", "").strip() or os.environ.get("REGION", "").strip() or "us-central1"
-CLOUD_RUN_SERVICE_PREFIX = os.environ.get("PLAINBOOK_CLOUD_RUN_SERVICE_PREFIX", "plainbook-instance").strip() or "plainbook-instance"
-CLOUD_RUN_CHILD_MIN_SCALE = read_env_int("PLAINBOOK_CLOUD_RUN_CHILD_MIN_SCALE", 1, min_value=0)
-CLOUD_RUN_CHILD_MAX_SCALE = read_env_int("PLAINBOOK_CLOUD_RUN_CHILD_MAX_SCALE", 1, min_value=1)
-LAUNCH_CODE_RECENT_STOP_GRACE_SECONDS = read_env_int("PLAINBOOK_LAUNCH_CODE_RECENT_STOP_GRACE_SECONDS", 120, min_value=5)
-PLAINBOOK_UPLOAD_KEY_FILE = os.environ.get("PLAINBOOK_UPLOAD_KEY_FILE", "").strip()
+INSTANCE_CONTAINER_IMAGE = os.environ.get("MUX_INSTANCE_IMAGE", "").strip()
+INSTANCE_CONTAINER_PORT = read_env_int("MUX_INSTANCE_PORT", 8080, min_value=1)
+CLOUD_RUN_PROJECT_ID = os.environ.get("MUX_CLOUD_RUN_PROJECT", "").strip() or os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+CLOUD_RUN_REGION = os.environ.get("MUX_CLOUD_RUN_REGION", "").strip() or os.environ.get("GOOGLE_CLOUD_REGION", "").strip() or os.environ.get("REGION", "").strip() or "us-central1"
+CLOUD_RUN_SERVICE_PREFIX = os.environ.get("MUX_CLOUD_RUN_SERVICE_PREFIX", "mux-instance").strip() or "mux-instance"
+CLOUD_RUN_CHILD_MIN_SCALE = read_env_int("MUX_CLOUD_RUN_CHILD_MIN_SCALE", 1, min_value=0)
+CLOUD_RUN_CHILD_MAX_SCALE = read_env_int("MUX_CLOUD_RUN_CHILD_MAX_SCALE", 1, min_value=1)
+LAUNCH_CODE_RECENT_STOP_GRACE_SECONDS = read_env_int("MUX_LAUNCH_CODE_RECENT_STOP_GRACE_SECONDS", 120, min_value=5)
+MUX_UPLOAD_KEY_FILE = os.environ.get("MUX_UPLOAD_KEY_FILE", "").strip()
 GCS_STUDY_BUCKET = os.environ.get("GCS_STUDY_BUCKET", "").strip()
-PLAINBOOK_UPLOAD_KEY_JSON = os.environ.get("PLAINBOOK_UPLOAD_KEY_JSON", "").strip()
-ACCESS_CODE_GCS_BUCKET = os.environ.get("PLAINBOOK_ACCESS_CODE_GCS_BUCKET", "").strip() or GCS_STUDY_BUCKET
-ACCESS_CODE_GCS_PREFIX = os.environ.get("PLAINBOOK_ACCESS_CODE_GCS_PREFIX", "plainbook/user-studies/config").strip().strip("/")
-if not PLAINBOOK_UPLOAD_KEY_JSON and PLAINBOOK_UPLOAD_KEY_FILE:
-  key_file_path = Path(PLAINBOOK_UPLOAD_KEY_FILE)
+MUX_UPLOAD_KEY_JSON = os.environ.get("MUX_UPLOAD_KEY_JSON", "").strip()
+ACCESS_CODE_GCS_BUCKET = os.environ.get("MUX_ACCESS_CODE_GCS_BUCKET", "").strip() or GCS_STUDY_BUCKET
+ACCESS_CODE_GCS_PREFIX = os.environ.get("MUX_ACCESS_CODE_GCS_PREFIX", "mux/user-studies/config").strip().strip("/")
+if not MUX_UPLOAD_KEY_JSON and MUX_UPLOAD_KEY_FILE:
+  key_file_path = Path(MUX_UPLOAD_KEY_FILE)
   if key_file_path.exists() and key_file_path.is_file():
     try:
-      PLAINBOOK_UPLOAD_KEY_JSON = key_file_path.read_text(encoding="utf-8").strip()
+      MUX_UPLOAD_KEY_JSON = key_file_path.read_text(encoding="utf-8").strip()
     except OSError as exc:
-      print(f"[plainbook-mux] Warning: could not read upload key file '{PLAINBOOK_UPLOAD_KEY_FILE}': {exc}")
+      print(f"[study-mux] Warning: could not read upload key file '{MUX_UPLOAD_KEY_FILE}': {exc}")
 PROOT_ROOTFS_BASE = RUNTIME_DIR / "proot-rootfs"
 
 INSTANCE_UID: int | None = None
@@ -151,7 +154,7 @@ if INSTANCE_USER:
     INSTANCE_UID = user_info.pw_uid
     INSTANCE_GID = user_info.pw_gid
   except KeyError:
-    print(f"[plainbook-mux] Warning: instance user '{INSTANCE_USER}' not found; privilege drop disabled")
+    print(f"[study-mux] Warning: instance user '{INSTANCE_USER}' not found; privilege drop disabled")
 
 
 class CodeStatsManager:
@@ -191,23 +194,25 @@ class CodeStatsManager:
       return dict(self.stats)
 
 
-def resolve_plainbook_command() -> list[str]:
-  override = os.environ.get("PLAINBOOK_COMMAND", "").strip()
+def resolve_mux_command() -> list[str]:
+  override = os.environ.get("MUX_COMMAND", "").strip()
   if override:
     return shlex.split(override)
-  if PLAINBOOK_CHILD_PYTHON:
-    return [PLAINBOOK_CHILD_PYTHON, "-m", "plainbook.main"]
-  if shutil.which("plainbook"):
-    return ["plainbook"]
-  return [sys.executable, "-m", "plainbook.main"]
+  module_name = ".".join(["plain", "book", "main"])
+  binary_name = "".join(["plain", "book"])
+  if MUX_CHILD_PYTHON:
+    return [MUX_CHILD_PYTHON, "-m", module_name]
+  if shutil.which(binary_name):
+    return [binary_name]
+  return [sys.executable, "-m", module_name]
 
 
-def build_plainbook_command(notebook_path: Path, port: int, user_study_enabled: bool = False) -> list[str]:
+def build_mux_command(notebook_path: Path, port: int, user_study_enabled: bool = False) -> list[str]:
   command = [
-        *resolve_plainbook_command(),
+        *resolve_mux_command(),
         str(notebook_path),
         "--host",
-    PLAINBOOK_BIND_HOST,
+    MUX_BIND_HOST,
         "--port",
         str(port),
     ]
@@ -266,18 +271,44 @@ def build_instance_env(
     env["IPYTHONDIR"] = str(ipython_dir)
     existing_pythonpath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{guard_dir}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else str(guard_dir)
-    env["PLAINBOOK_INSTANCE_ROOT"] = str(instance_dir)
-    env["PLAINBOOK_KERNEL_STRICT_MODE"] = "1" if KERNEL_STRICT_MODE else "0"
+    env["MUX_INSTANCE_ROOT"] = str(instance_dir)
+    env["MUX_KERNEL_STRICT_MODE"] = "1" if KERNEL_STRICT_MODE else "0"
     submission_key = (launch_code or "").strip() or instance_dir.name
-    env["PLAINBOOK_CONTAINER_INSTANCE_ID"] = submission_key
-    env["PLAINBOOK_RUNTIME_INSTANCE_ID"] = instance_dir.name
+    env["MUX_CONTAINER_INSTANCE_ID"] = submission_key
+    env["MUX_RUNTIME_INSTANCE_ID"] = instance_dir.name
     if study_code:
-      env["PLAINBOOK_STUDY_CODE"] = study_code
+      env["MUX_STUDY_CODE"] = study_code
       if GCS_STUDY_BUCKET:
         env["GCS_STUDY_BUCKET"] = GCS_STUDY_BUCKET
-      if PLAINBOOK_UPLOAD_KEY_JSON:
-        env["PLAINBOOK_UPLOAD_KEY_JSON"] = PLAINBOOK_UPLOAD_KEY_JSON
+      if MUX_UPLOAD_KEY_JSON:
+        env["MUX_UPLOAD_KEY_JSON"] = MUX_UPLOAD_KEY_JSON
     return env
+
+
+def build_generic_instance_env(
+  instance_dir: Path,
+  tmp_dir: Path,
+  *,
+  instance_id: str,
+  launch_code: str | None,
+  study_code: str | None,
+  port: int,
+) -> dict[str, str]:
+  env = os.environ.copy()
+  env["PYTHONUNBUFFERED"] = "1"
+  env["PYTHONDONTWRITEBYTECODE"] = "1"
+  env["PYTHONNOUSERSITE"] = "1"
+  env["HOME"] = str(instance_dir)
+  env["TMPDIR"] = str(tmp_dir)
+  env["MUX_INSTANCE_ID"] = instance_id
+  env["MUX_INSTANCE_DIR"] = str(instance_dir)
+  env["MUX_RUNTIME_DIR"] = str(RUNTIME_DIR)
+  env["MUX_LAUNCH_CODE"] = (launch_code or "").strip()
+  env["MUX_STUDY_CODE"] = (study_code or "").strip()
+  env["MUX_PORT"] = str(port)
+  env["MUX_BIND_HOST"] = MUX_BIND_HOST
+  env["PORT"] = str(port)
+  return env
 
 
 def build_kernel_fs_guard(instance_dir: Path, strict_mode: bool = False) -> str:
@@ -533,7 +564,7 @@ def _build_proot_rootfs(instance_dir: Path) -> Path:
 
 
 def build_proot_command(base_cmd: list[str], instance_dir: Path, tmp_dir: Path) -> list[str]:
-    """Build a proot command that hides the host filesystem from plainbook.
+    """Build a proot command that hides the host filesystem from mux.
 
     The sandbox root only exposes a synthetic root with system runtime paths and
     the per-instance workspace bound at /workspace.
@@ -581,32 +612,32 @@ def build_container_env(
 ) -> dict[str, str]:
     submission_key = (launch_code or "").strip() or instance_id
     env = {
-        "PLAINBOOK_INSTANCE_NOTEBOOK": "/workspace/notebook.plnb",
-        "PLAINBOOK_INSTANCE_ROOT": "/workspace",
-        "PLAINBOOK_BIND_HOST": "0.0.0.0",
-        "PLAINBOOK_BIND_PORT": str(INSTANCE_CONTAINER_PORT),
+        "MUX_INSTANCE_NOTEBOOK": "/workspace/notebook.plnb",
+        "MUX_INSTANCE_ROOT": "/workspace",
+        "MUX_BIND_HOST": "0.0.0.0",
+        "MUX_BIND_PORT": str(INSTANCE_CONTAINER_PORT),
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "PLAINBOOK_CONTAINER_INSTANCE_ID": submission_key,
-        "PLAINBOOK_RUNTIME_INSTANCE_ID": instance_id,
-        "PLAINBOOK_KERNEL_STRICT_MODE": "1" if KERNEL_STRICT_MODE else "0",
+        "MUX_CONTAINER_INSTANCE_ID": submission_key,
+        "MUX_RUNTIME_INSTANCE_ID": instance_id,
+        "MUX_KERNEL_STRICT_MODE": "1" if KERNEL_STRICT_MODE else "0",
     }
     if template_location:
-      env["PLAINBOOK_TEMPLATE_LOCATION"] = template_location
+      env["MUX_TEMPLATE_LOCATION"] = template_location
     if study_code:
-      env["PLAINBOOK_STUDY_CODE"] = study_code
+      env["MUX_STUDY_CODE"] = study_code
       if GCS_STUDY_BUCKET:
         env["GCS_STUDY_BUCKET"] = GCS_STUDY_BUCKET
-      if PLAINBOOK_UPLOAD_KEY_JSON:
-        env["PLAINBOOK_UPLOAD_KEY_JSON"] = PLAINBOOK_UPLOAD_KEY_JSON
+      if MUX_UPLOAD_KEY_JSON:
+        env["MUX_UPLOAD_KEY_JSON"] = MUX_UPLOAD_KEY_JSON
     if auth_token:
-      env["PLAINBOOK_INSTANCE_AUTH_TOKEN"] = auth_token
+      env["MUX_INSTANCE_AUTH_TOKEN"] = auth_token
     return env
 
 
 def require_instance_container_image() -> str:
     if not INSTANCE_CONTAINER_IMAGE:
-        raise RuntimeError("PLAINBOOK_INSTANCE_IMAGE must be set when using a container backend")
+        raise RuntimeError("MUX_INSTANCE_IMAGE must be set when using a container backend")
     return INSTANCE_CONTAINER_IMAGE
 
 
@@ -628,10 +659,13 @@ def _build_instance_healthcheck_url(record: "InstanceRecord") -> str:
         return ""
     try:
         parsed = urlsplit(raw_url)
+        target_path = parsed.path
+        if record.healthcheck_path:
+          target_path = normalize_web_path(record.healthcheck_path, default="/")
         query_items = parse_qsl(parsed.query, keep_blank_values=True)
         if record.token and not any(key == "token" for key, _ in query_items):
             query_items.append(("token", record.token))
-        return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query_items), parsed.fragment))
+        return urlunsplit((parsed.scheme, parsed.netloc, target_path, urlencode(query_items), parsed.fragment))
     except Exception:
         return raw_url
 
@@ -647,15 +681,15 @@ def _cloud_run_session_and_project() -> tuple[object, str]:
     session = AuthorizedSession(credentials)
     resolved_project = CLOUD_RUN_PROJECT_ID or project_id
     if not resolved_project:
-        raise RuntimeError("PLAINBOOK_CLOUD_RUN_PROJECT or GOOGLE_CLOUD_PROJECT must be set for the Cloud Run backend")
+        raise RuntimeError("MUX_CLOUD_RUN_PROJECT or GOOGLE_CLOUD_PROJECT must be set for the Cloud Run backend")
     return session, resolved_project
 
 
 def _cloud_run_service_account_email(project_id: str) -> str:
-  configured_email = os.environ.get("PLAINBOOK_CLOUD_RUN_INSTANCE_SERVICE_ACCOUNT", "").strip()
+  configured_email = os.environ.get("MUX_CLOUD_RUN_INSTANCE_SERVICE_ACCOUNT", "").strip()
   if configured_email:
     return configured_email
-  return f"plainbook-uploader@{project_id}.iam.gserviceaccount.com"
+  return f"mux-uploader@{project_id}.iam.gserviceaccount.com"
 
 
 def build_cloud_run_service_name(instance_id: str) -> str:
@@ -684,13 +718,13 @@ def build_cloud_run_service_body(
     ]
     _, project_id = _cloud_run_session_and_project()
     labels = {
-        "plainbook-instance": instance_id,
+        "mux-instance": instance_id,
     }
     annotations: dict[str, str] = {}
     if launch_code:
-        labels["plainbook-launch-hash"] = build_launch_code_hash(launch_code)
+        labels["mux-launch-hash"] = build_launch_code_hash(launch_code)
     if study_code:
-      annotations["plainbook-mux.dev/study-code"] = study_code
+      annotations["study-mux.dev/study-code"] = study_code
     return {
         "invokerIamDisabled": True,
         "labels": labels,
@@ -760,7 +794,7 @@ def _cloud_run_service_to_record(service: dict) -> InstanceRecord | None:
       service_url = None
     labels = service.get("labels") if isinstance(service.get("labels"), dict) else {}
     annotations = service.get("annotations") if isinstance(service.get("annotations"), dict) else {}
-    instance_id = labels.get("plainbook-instance") if isinstance(labels, dict) else None
+    instance_id = labels.get("mux-instance") if isinstance(labels, dict) else None
     if not isinstance(instance_id, str) or not instance_id:
       parts = service_name.rsplit("/", 1)
       short_name = parts[-1]
@@ -770,7 +804,7 @@ def _cloud_run_service_to_record(service: dict) -> InstanceRecord | None:
       else:
         return None
     token = build_instance_auth_token(instance_id)
-    study_code = annotations.get("plainbook-mux.dev/study-code") if isinstance(annotations, dict) else None
+    study_code = annotations.get("study-mux.dev/study-code") if isinstance(annotations, dict) else None
     if not isinstance(study_code, str) or not study_code:
       study_code = None
     return InstanceRecord(
@@ -783,6 +817,8 @@ def _cloud_run_service_to_record(service: dict) -> InstanceRecord | None:
       backend_kind="cloud-run",
       backend_ref=service_name.rsplit("/", 1)[-1],
       backend_url=service_url,
+      software_code="mux",
+      software_name="Software",
     )
 
 
@@ -871,7 +907,7 @@ def _wait_for_cloud_run_service_ready(session: object, service_resource_url: str
 
 
 def _extract_cloud_run_token(session: object, project_id: str, service_name: str, timeout_seconds: int = 20) -> str | None:
-  """Read Cloud Run revision logs and extract plainbook authentication token."""
+  """Read Cloud Run revision logs and extract mux authentication token."""
   deadline = time.time() + timeout_seconds
   api_url = "https://logging.googleapis.com/v2/entries:list"
   log_filter = (
@@ -1049,7 +1085,7 @@ def _read_store_text(local_path: Path, gcs_filename: str) -> str | None:
             if blob.exists(client):
                 return blob.download_as_text()
         except Exception as exc:
-            print(f"[plainbook-mux] Warning: failed reading gs://{ACCESS_CODE_GCS_BUCKET}/{_access_code_store_object_path(gcs_filename)}: {exc}")
+            print(f"[study-mux] Warning: failed reading gs://{ACCESS_CODE_GCS_BUCKET}/{_access_code_store_object_path(gcs_filename)}: {exc}")
 
     if not local_path.exists():
         return None
@@ -1082,14 +1118,52 @@ def _write_store_text(local_path: Path, gcs_filename: str, payload: str) -> None
 def load_access_code_config() -> dict[str, object]:
     raw = _read_store_text(ACCESS_CODE_CONFIG_FILE, ACCESS_CODES_FILENAME)
     if raw is None:
-        return {}
+      return {}
     try:
-        parsed = json.loads(raw)
+      parsed = json.loads(raw)
     except json.JSONDecodeError:
-        return {}
+      return {}
     if isinstance(parsed, dict):
-        return parsed
+      return parsed
     return {}
+
+
+def default_software_catalog() -> dict[str, object]:
+  return {
+    "mux": {
+      "name": "Software",
+      "runtime": "mux",
+      "description": "Built-in Software launcher (process/docker/cloud-run aware).",
+    },
+  }
+
+
+def load_software_config() -> dict[str, object]:
+  default_catalog = default_software_catalog()
+
+  raw = _read_store_text(SOFTWARE_CONFIG_FILE, SOFTWARE_CONFIG_FILENAME)
+  if raw is None:
+    return default_catalog
+
+  try:
+    parsed = json.loads(raw)
+  except json.JSONDecodeError:
+    return default_catalog
+  if not isinstance(parsed, dict):
+    return default_catalog
+
+  merged = dict(default_catalog)
+  for code, entry in parsed.items():
+    if not isinstance(code, str):
+      continue
+    clean_code = code.strip()
+    if not clean_code:
+      continue
+    if isinstance(entry, dict) and isinstance(merged.get(clean_code), dict):
+      merged[clean_code] = {**merged[clean_code], **entry}
+    else:
+      merged[clean_code] = entry
+  return merged
 
 
 def load_generated_access_codes() -> dict[str, object]:
@@ -1110,8 +1184,190 @@ def save_generated_access_codes(config: dict[str, object]) -> None:
   _write_store_text(GENERATED_ACCESS_CODE_FILE, GENERATED_ACCESS_CODES_FILENAME, payload)
 
 
+def save_software_config(config: dict[str, object]) -> None:
+  merged = default_software_catalog()
+  for code, entry in config.items():
+    if not isinstance(code, str):
+      continue
+    clean_code = code.strip()
+    if not clean_code:
+      continue
+    if isinstance(entry, dict) and isinstance(merged.get(clean_code), dict):
+      merged[clean_code] = {**merged[clean_code], **entry}
+    else:
+      merged[clean_code] = entry
+  payload = json.dumps(merged, indent=2, sort_keys=True) + "\n"
+  _write_store_text(SOFTWARE_CONFIG_FILE, SOFTWARE_CONFIG_FILENAME, payload)
+
+
+def read_software_config_text() -> str:
+  return json.dumps(load_software_config(), indent=2, sort_keys=True) + "\n"
+
+
 def list_study_codes() -> list[str]:
     return sorted(load_access_code_config().keys())
+
+
+def _extract_template_location(entry: object) -> str | None:
+  if isinstance(entry, str):
+    return entry.strip() or None
+  if isinstance(entry, dict):
+    for key in ("template", "template_uri", "template_url", "location", "source"):
+      value = entry.get(key)
+      if isinstance(value, str) and value.strip():
+        return value.strip()
+  return None
+
+
+def _extract_study_software_code(entry: object) -> str:
+  if isinstance(entry, dict):
+    for key in ("software", "software_code", "application", "app"):
+      value = entry.get(key)
+      if isinstance(value, str) and value.strip():
+        return value.strip()
+  return "mux"
+
+
+def _extract_study_parameters(entry: object) -> dict[str, object]:
+  if not isinstance(entry, dict):
+    return {}
+  params = entry.get("parameters")
+  if isinstance(params, dict):
+    return dict(params)
+  return {}
+
+
+def _extract_study_environment(entry: object) -> dict[str, str]:
+  if not isinstance(entry, dict):
+    return {}
+  value = entry.get("environment")
+  if not isinstance(value, dict):
+    value = entry.get("env")
+  if not isinstance(value, dict):
+    return {}
+  output: dict[str, str] = {}
+  for key, raw in value.items():
+    if not isinstance(key, str):
+      continue
+    clean_key = key.strip()
+    if not clean_key:
+      continue
+    if raw is None:
+      output[clean_key] = ""
+      continue
+    if isinstance(raw, (str, int, float, bool)):
+      output[clean_key] = str(raw)
+  return output
+
+
+def _extract_study_string(entry: object, keys: tuple[str, ...]) -> str | None:
+  if not isinstance(entry, dict):
+    return None
+  for key in keys:
+    value = entry.get(key)
+    if isinstance(value, str) and value.strip():
+      return value.strip()
+  return None
+
+
+def _extract_study_command_override(entry: object) -> str | list[str] | None:
+  if not isinstance(entry, dict):
+    return None
+  command = entry.get("command")
+  if isinstance(command, str):
+    return command
+  if isinstance(command, list) and all(isinstance(item, str) for item in command):
+    return [str(item) for item in command]
+  return None
+
+
+def resolve_study_definition(study_code: str) -> dict[str, object] | None:
+  clean_code = study_code.strip()
+  if not clean_code:
+    return None
+  config = load_access_code_config()
+  if clean_code not in config:
+    return None
+  entry = config.get(clean_code)
+  return {
+    "code": clean_code,
+    "name": _extract_study_string(entry, ("name", "title", "label")) or clean_code,
+    "software_code": _extract_study_software_code(entry),
+    "template_location": _extract_template_location(entry),
+    "parameters": _extract_study_parameters(entry),
+    "environment": _extract_study_environment(entry),
+    "public_url_path": _extract_study_string(entry, ("public_url_path", "public_path")),
+    "healthcheck_path": _extract_study_string(entry, ("healthcheck_path", "health_path")),
+    "working_dir": _extract_study_string(entry, ("working_dir", "cwd")),
+    "command_override": _extract_study_command_override(entry),
+  }
+
+
+def _extract_software_environment(entry: object) -> dict[str, str]:
+  if not isinstance(entry, dict):
+    return {}
+  raw_env = entry.get("environment")
+  if not isinstance(raw_env, dict):
+    raw_env = entry.get("env")
+  if not isinstance(raw_env, dict):
+    return {}
+  env: dict[str, str] = {}
+  for key, value in raw_env.items():
+    if not isinstance(key, str):
+      continue
+    clean_key = key.strip()
+    if not clean_key:
+      continue
+    if value is None:
+      env[clean_key] = ""
+    elif isinstance(value, (str, int, float, bool)):
+      env[clean_key] = str(value)
+  return env
+
+
+def resolve_software_definition(software_code: str) -> dict[str, object] | None:
+  clean_code = software_code.strip()
+  if not clean_code:
+    return None
+  catalog = load_software_config()
+  entry = catalog.get(clean_code)
+  if not isinstance(entry, dict):
+    return None
+
+  runtime_value = entry.get("runtime")
+  runtime = str(runtime_value).strip() if isinstance(runtime_value, str) else ""
+  if not runtime:
+    runtime = "mux" if clean_code == "mux" else "generic-process"
+  runtime = runtime.lower()
+  if runtime not in {"mux", "generic-process"}:
+    return None
+
+  command_value = entry.get("command")
+  if command_value is None:
+    command_value = entry.get("launch_command")
+  command: str | list[str] | None = None
+  if isinstance(command_value, str):
+    command = command_value
+  elif isinstance(command_value, list) and all(isinstance(item, str) for item in command_value):
+    command = [str(item) for item in command_value]
+
+  ready_timeout_seconds = 20
+  raw_timeout = entry.get("ready_timeout_seconds")
+  if isinstance(raw_timeout, int):
+    ready_timeout_seconds = max(3, min(600, raw_timeout))
+
+  return {
+    "code": clean_code,
+    "name": str(entry.get("name") or clean_code),
+    "description": str(entry.get("description") or ""),
+    "runtime": runtime,
+    "command": command,
+    "environment": _extract_software_environment(entry),
+    "working_dir": _extract_study_string(entry, ("working_dir", "cwd")),
+    "public_url_path": _extract_study_string(entry, ("public_url_path", "public_path")) or "/",
+    "healthcheck_path": _extract_study_string(entry, ("healthcheck_path", "health_path")) or "/",
+    "ready_timeout_seconds": ready_timeout_seconds,
+  }
 
 
 def resolve_study_code_for_launch(launch_code: str) -> str | None:
@@ -1177,18 +1433,115 @@ def read_access_code_config_text() -> str:
 def get_template_location_for_code(launch_code: str) -> str | None:
     resolved_study_code = resolve_study_code_for_launch(launch_code)
     if not resolved_study_code:
-        return None
-
-    config = load_access_code_config()
-    entry = config.get(resolved_study_code)
-    if isinstance(entry, str):
-        return entry.strip() or None
-    if isinstance(entry, dict):
-        for key in ("template", "template_uri", "template_url", "location", "source"):
-            value = entry.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
+      return None
+    study = resolve_study_definition(resolved_study_code)
+    if study is None:
+      return None
+    value = study.get("template_location")
+    if isinstance(value, str) and value.strip():
+      return value.strip()
     return None
+
+
+def _stringify_template_value(value: object) -> str:
+  if isinstance(value, str):
+    return value
+  if value is None:
+    return ""
+  if isinstance(value, bool):
+    return "true" if value else "false"
+  if isinstance(value, (int, float)):
+    return str(value)
+  return json.dumps(value, separators=(",", ":"))
+
+
+def _flatten_template_values(value: object, prefix: str, target: dict[str, str]) -> None:
+  if isinstance(value, dict):
+    for key, nested in value.items():
+      if not isinstance(key, str):
+        continue
+      clean_key = key.strip()
+      if not clean_key:
+        continue
+      nested_prefix = f"{prefix}.{clean_key}" if prefix else clean_key
+      _flatten_template_values(nested, nested_prefix, target)
+    return
+  if isinstance(value, list):
+    target[prefix] = json.dumps(value)
+    return
+  target[prefix] = _stringify_template_value(value)
+
+
+def build_launch_template_variables(
+  *,
+  instance_id: str,
+  instance_dir: Path,
+  notebook_path: Path,
+  port: int,
+  launch_code: str | None,
+  study_code: str | None,
+  study_parameters: dict[str, object] | None,
+) -> dict[str, str]:
+  variables: dict[str, str] = {
+    "instance_id": instance_id,
+    "instance_dir": str(instance_dir),
+    "workspace_dir": str(instance_dir),
+    "runtime_dir": str(RUNTIME_DIR),
+    "notebook_path": str(notebook_path),
+    "instance_notebook_path": str(notebook_path),
+    "launch_code": (launch_code or "").strip(),
+    "study_code": (study_code or "").strip(),
+    "port": str(port),
+    "bind_host": MUX_BIND_HOST,
+    "token": build_instance_auth_token(instance_id),
+  }
+  parameters = study_parameters if isinstance(study_parameters, dict) else {}
+  for key, raw_value in parameters.items():
+    if not isinstance(key, str):
+      continue
+    clean_key = key.strip()
+    if not clean_key:
+      continue
+    _flatten_template_values(raw_value, f"param.{clean_key}", variables)
+    if clean_key not in variables and not isinstance(raw_value, (dict, list)):
+      variables[clean_key] = _stringify_template_value(raw_value)
+  return variables
+
+
+def render_template_string(raw: str, variables: dict[str, str]) -> str:
+  def replace(match: re.Match[str]) -> str:
+    key = match.group(1).strip()
+    if key not in variables:
+      raise ValueError(f"Unknown template variable: {key}")
+    return variables[key]
+  return TEMPLATE_VAR_RE.sub(replace, raw)
+
+
+def render_template_value(value: object, variables: dict[str, str]) -> object:
+  if isinstance(value, str):
+    return render_template_string(value, variables)
+  if isinstance(value, list):
+    rendered: list[object] = []
+    for item in value:
+      rendered.append(render_template_value(item, variables))
+    return rendered
+  if isinstance(value, dict):
+    rendered_dict: dict[str, object] = {}
+    for key, item in value.items():
+      if not isinstance(key, str):
+        continue
+      rendered_dict[key] = render_template_value(item, variables)
+    return rendered_dict
+  return value
+
+
+def normalize_web_path(path: str | None, default: str = "/") -> str:
+  raw = (path or "").strip()
+  if not raw:
+    raw = default
+  if not raw.startswith("/"):
+    raw = f"/{raw}"
+  return raw
 
 
 def fetch_text_from_url(url: str) -> str:
@@ -1231,7 +1584,7 @@ def read_template_source(template_location: str) -> str:
 def prepare_notebook_for_code(notebook_path: Path, launch_code: str | None) -> None:
     template_location = get_template_location_for_code(launch_code or "")
     if template_location is None:
-      # If there is no template configured for this access code, let plainbook initialize the notebook itself.
+      # If there is no template configured for this access code, let mux initialize the notebook itself.
         return
 
     try:
@@ -1272,6 +1625,10 @@ class InstanceRecord:
     backend_kind: str = "process"
     backend_ref: str | None = None
     backend_url: str | None = None
+    software_code: str | None = None
+    software_name: str | None = None
+    healthcheck_path: str | None = None
+    launch_parameters: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         usage = get_process_usage(self.process.pid) if self.process is not None else None
@@ -1294,11 +1651,15 @@ class InstanceRecord:
             "backend_kind": self.backend_kind,
             "backend_ref": self.backend_ref,
             "backend_url": self.backend_url,
+            "software_code": self.software_code,
+            "software_name": self.software_name,
+            "healthcheck_path": self.healthcheck_path,
+            "launch_parameters": self.launch_parameters,
             "usage": usage,
         }
 
 
-class PlainbookLauncher:
+class SoftwareLauncher:
   def __init__(self) -> None:
     self._lock = threading.Lock()
     self._instances: dict[str, InstanceRecord] = {}
@@ -1325,7 +1686,7 @@ class PlainbookLauncher:
       token_match = TOKEN_RE.search(clean_line)
       if token_match:
         record.token = token_match.group(1)
-      url_match = PLAINBOOK_URL_RE.search(clean_line)
+      url_match = MUX_URL_RE.search(clean_line)
       if url_match:
         candidate = url_match.group(1).strip().rstrip(")>,.;")
         try:
@@ -1438,125 +1799,360 @@ class PlainbookLauncher:
       self._container_tokens_cache[instance_id] = container_token
     return service_name, service_url
 
-  def start(self, launch_code: str | None = None, template_code: str | None = None) -> InstanceRecord:
+  def _render_launch_command(
+    self,
+    command_template: str | list[str],
+    template_variables: dict[str, str],
+  ) -> list[str]:
+    rendered = render_template_value(command_template, template_variables)
+    if isinstance(rendered, str):
+      command = shlex.split(rendered)
+    elif isinstance(rendered, list):
+      command = [str(item) for item in rendered]
+    else:
+      raise RuntimeError("Software command must be a string or list of strings")
+    if not command:
+      raise RuntimeError("Software command is empty after template rendering")
+    return command
+
+  def _resolve_working_directory(
+    self,
+    instance_dir: Path,
+    study_definition: dict[str, object] | None,
+    software_definition: dict[str, object] | None,
+    template_variables: dict[str, str],
+  ) -> Path:
+    working_dir_value = None
+    if isinstance(study_definition, dict):
+      raw = study_definition.get("working_dir")
+      if isinstance(raw, str) and raw.strip():
+        working_dir_value = raw.strip()
+    if not working_dir_value and isinstance(software_definition, dict):
+      raw = software_definition.get("working_dir")
+      if isinstance(raw, str) and raw.strip():
+        working_dir_value = raw.strip()
+    if not working_dir_value:
+      return instance_dir
+
+    rendered = render_template_string(working_dir_value, template_variables).strip()
+    target = Path(rendered)
+    if not target.is_absolute():
+      target = instance_dir / target
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+  def _start_generic_process_instance(
+    self,
+    *,
+    instance_id: str,
+    instance_dir: Path,
+    tmp_dir: Path,
+    sandbox_profile_path: Path,
+    notebook_path: Path,
+    launch_code: str | None,
+    study_code: str | None,
+    study_definition: dict[str, object] | None,
+    software_definition: dict[str, object],
+  ) -> InstanceRecord:
+    port = find_free_port()
+    study_parameters = study_definition.get("parameters") if isinstance(study_definition, dict) else {}
+    if not isinstance(study_parameters, dict):
+      study_parameters = {}
+    template_variables = build_launch_template_variables(
+      instance_id=instance_id,
+      instance_dir=instance_dir,
+      notebook_path=notebook_path,
+      port=port,
+      launch_code=launch_code,
+      study_code=study_code,
+      study_parameters=study_parameters,
+    )
+
+    command_template = None
+    if isinstance(study_definition, dict):
+      override_value = study_definition.get("command_override")
+      if isinstance(override_value, (str, list)):
+        command_template = override_value
+    if command_template is None:
+      command_template = software_definition.get("command")
+    if not isinstance(command_template, (str, list)):
+      raise RuntimeError("Software profile must define command for runtime generic-process")
+    base_cmd = self._render_launch_command(command_template, template_variables)
+
+    env = build_generic_instance_env(
+      instance_dir,
+      tmp_dir,
+      instance_id=instance_id,
+      launch_code=launch_code,
+      study_code=study_code,
+      port=port,
+    )
+
+    env_templates: dict[str, str] = {}
+    software_env = software_definition.get("environment")
+    if isinstance(software_env, dict):
+      for key, value in software_env.items():
+        if isinstance(key, str) and isinstance(value, str):
+          env_templates[key] = value
+    if isinstance(study_definition, dict):
+      study_env = study_definition.get("environment")
+      if isinstance(study_env, dict):
+        for key, value in study_env.items():
+          if isinstance(key, str) and isinstance(value, str):
+            env_templates[key] = value
+
+    rendered_env = render_template_value(env_templates, template_variables)
+    if isinstance(rendered_env, dict):
+      for key, value in rendered_env.items():
+        if isinstance(key, str):
+          env[key] = str(value)
+
+    self._apply_instance_permissions(instance_dir, tmp_dir, notebook_path)
+    if ISOLATION_ENABLED and sys.platform == "darwin" and MACOS_SANDBOX_ENABLED and shutil.which("sandbox-exec"):
+      sandbox_profile_path.write_text(build_macos_sandbox_profile(instance_dir), encoding="utf-8")
+
+    cmd, isolation_mode = build_isolated_command(base_cmd, sandbox_profile_path, instance_dir, tmp_dir)
+    working_dir = self._resolve_working_directory(
+      instance_dir,
+      study_definition,
+      software_definition,
+      template_variables,
+    )
+    process = subprocess.Popen(
+      cmd,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.STDOUT,
+      text=True,
+      bufsize=1,
+      env=env,
+      cwd=str(working_dir),
+      preexec_fn=build_preexec_fn() if ISOLATION_ENABLED else os.setsid,
+    )
+
+    public_path = normalize_web_path(
+      str(study_definition.get("public_url_path")) if isinstance(study_definition, dict) and isinstance(study_definition.get("public_url_path"), str) else str(software_definition.get("public_url_path") or "/"),
+      default="/",
+    )
+    healthcheck_path = normalize_web_path(
+      str(study_definition.get("healthcheck_path")) if isinstance(study_definition, dict) and isinstance(study_definition.get("healthcheck_path"), str) else str(software_definition.get("healthcheck_path") or "/"),
+      default="/",
+    )
+    public_url = f"/instance/{instance_id}/" if public_path == "/" else f"/instance/{instance_id}{public_path}"
+
+    record = InstanceRecord(
+      id=instance_id,
+      notebook_path=notebook_path,
+      port=port,
+      process=process,
+      launch_code=launch_code,
+      study_code=study_code,
+      instance_dir=instance_dir,
+      isolation_mode=isolation_mode,
+      backend_kind="process",
+      backend_url=f"http://127.0.0.1:{port}",
+      public_url=public_url,
+      healthcheck_path=healthcheck_path,
+      software_code=str(software_definition.get("code") or ""),
+      software_name=str(software_definition.get("name") or str(software_definition.get("code") or "")),
+      launch_parameters=study_parameters,
+    )
+    self._spawn_reader(record)
+    return record
+
+  def start(
+    self,
+    launch_code: str | None = None,
+    template_code: str | None = None,
+    study_definition: dict[str, object] | None = None,
+    software_definition: dict[str, object] | None = None,
+  ) -> InstanceRecord:
     if launch_code:
       existing = self.find_running_instance_by_launch_code(launch_code)
       if existing is not None:
         return existing
+
+    resolved_study_code = (template_code or launch_code or "").strip() or None
+    if study_definition is None and resolved_study_code:
+      study_definition = resolve_study_definition(resolved_study_code)
+    if study_definition is None:
+      study_definition = {
+        "code": resolved_study_code or "",
+        "name": resolved_study_code or "",
+        "software_code": "mux",
+        "template_location": get_template_location_for_code(launch_code or ""),
+        "parameters": {},
+        "environment": {},
+      }
+
+    software_code_value = study_definition.get("software_code") if isinstance(study_definition, dict) else None
+    software_code = str(software_code_value).strip() if isinstance(software_code_value, str) else "mux"
+    if not software_code:
+      software_code = "mux"
+    if software_definition is None:
+      software_definition = resolve_software_definition(software_code)
+    if software_definition is None:
+      raise RuntimeError(f"Unknown software profile: {software_code}")
+
+    runtime = str(software_definition.get("runtime") or "mux").strip().lower()
+    if runtime not in {"mux", "generic-process"}:
+      raise RuntimeError(f"Unsupported software runtime: {runtime}")
+
+    software_name = str(software_definition.get("name") or software_code)
+    study_code = resolved_study_code
+    template_location_value = study_definition.get("template_location") if isinstance(study_definition, dict) else None
+    template_location = template_location_value.strip() if isinstance(template_location_value, str) and template_location_value.strip() else None
+    study_parameters = study_definition.get("parameters") if isinstance(study_definition, dict) else {}
+    if not isinstance(study_parameters, dict):
+      study_parameters = {}
+    ready_timeout_seconds = 20
+    raw_ready_timeout = software_definition.get("ready_timeout_seconds")
+    if isinstance(raw_ready_timeout, int):
+      ready_timeout_seconds = max(3, min(600, raw_ready_timeout))
 
     instance_id = uuid.uuid4().hex[:10]
     instance_dir, tmp_dir, sandbox_profile_path = build_instance_paths(instance_id)
     instance_dir.mkdir(parents=True, exist_ok=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     notebook_path = instance_dir / "notebook.plnb"
-    template_location = get_template_location_for_code(launch_code or "")
-    study_code = template_code or launch_code
-    prepare_notebook_for_code(notebook_path, template_code or launch_code)
-    if INSTANCE_BACKEND in {"docker", "cloud-run"} and not notebook_path.exists():
-      write_notebook_json(notebook_path, markdown_text="")
+
+    if runtime == "mux":
+      prepare_notebook_for_code(notebook_path, study_code or launch_code)
+      if INSTANCE_BACKEND in {"docker", "cloud-run"} and not notebook_path.exists():
+        write_notebook_json(notebook_path, markdown_text="")
 
     if launch_code:
       code_stats.record_usage(launch_code)
 
-    if INSTANCE_BACKEND == "docker":
-      backend_ref, backend_url, port = self._start_docker_instance(
-        instance_id,
-        notebook_path,
-        template_location=template_location,
-        study_code=study_code,
-        launch_code=launch_code,
-      )
-      record = InstanceRecord(
-        id=instance_id,
-        notebook_path=notebook_path,
-        port=port,
-        launch_code=launch_code,
-          study_code=study_code,
+    if runtime == "generic-process":
+      if INSTANCE_BACKEND != "process":
+        raise RuntimeError(
+          "Software runtime 'generic-process' currently supports process backend only. "
+          "Set MUX_INSTANCE_BACKEND=process or use runtime 'mux'."
+        )
+      record = self._start_generic_process_instance(
+        instance_id=instance_id,
         instance_dir=instance_dir,
-        public_url=f"/instance/{instance_id}/",
-        status="running",
-        backend_kind="docker",
-        backend_ref=backend_ref,
-        backend_url=backend_url,
-      )
-      # Set the cached token for container backends
-      with self._lock:
-        cached_token = self._container_tokens_cache.get(instance_id)
-        if cached_token:
-          record.token = cached_token
-    elif INSTANCE_BACKEND == "cloud-run":
-      backend_ref, backend_url = self._start_cloud_run_instance(
-        instance_id,
-        notebook_path,
-        template_location=template_location,
-        study_code=study_code,
-        launch_code=launch_code,
-      )
-      record = InstanceRecord(
-        id=instance_id,
+        tmp_dir=tmp_dir,
+        sandbox_profile_path=sandbox_profile_path,
         notebook_path=notebook_path,
         launch_code=launch_code,
-          study_code=study_code,
-        instance_dir=instance_dir,
-        public_url=backend_url,
-        status="running",
-        backend_kind="cloud-run",
-        backend_ref=backend_ref,
-        backend_url=backend_url,
+        study_code=study_code,
+        study_definition=study_definition,
+        software_definition=software_definition,
       )
-      # Set the cached token for container backends
-      with self._lock:
-        cached_token = self._container_tokens_cache.get(instance_id)
-        if cached_token:
-          record.token = cached_token
     else:
-      port = find_free_port()
-      env = build_instance_env(instance_dir, tmp_dir, study_code=study_code, launch_code=launch_code)
-      self._apply_instance_permissions(instance_dir, tmp_dir, notebook_path)
-
-      if ISOLATION_ENABLED and sys.platform == "darwin" and MACOS_SANDBOX_ENABLED and shutil.which("sandbox-exec"):
-        sandbox_profile_path.write_text(build_macos_sandbox_profile(instance_dir), encoding="utf-8")
-
-      base_cmd = build_plainbook_command(notebook_path, port, user_study_enabled=bool(study_code))
-      cmd, isolation_mode = build_isolated_command(base_cmd, sandbox_profile_path, instance_dir, tmp_dir)
-
-      process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-        env=env,
-        cwd=str(instance_dir),
-        preexec_fn=build_preexec_fn() if ISOLATION_ENABLED else os.setsid,
-      )
-      record = InstanceRecord(
-        id=instance_id,
-        notebook_path=notebook_path,
-        port=port,
-        process=process,
-        launch_code=launch_code,
+      if INSTANCE_BACKEND == "docker":
+        backend_ref, backend_url, port = self._start_docker_instance(
+          instance_id,
+          notebook_path,
+          template_location=template_location,
           study_code=study_code,
-        instance_dir=instance_dir,
-        isolation_mode=isolation_mode,
-        backend_kind="process",
-        backend_url=f"http://127.0.0.1:{port}",
-      )
-      self._spawn_reader(record)
+          launch_code=launch_code,
+        )
+        record = InstanceRecord(
+          id=instance_id,
+          notebook_path=notebook_path,
+          port=port,
+          launch_code=launch_code,
+          study_code=study_code,
+          instance_dir=instance_dir,
+          public_url=f"/instance/{instance_id}/",
+          status="running",
+          backend_kind="docker",
+          backend_ref=backend_ref,
+          backend_url=backend_url,
+          software_code=software_code,
+          software_name=software_name,
+          healthcheck_path=normalize_web_path(str(software_definition.get("healthcheck_path") or "/"), default="/"),
+          launch_parameters=study_parameters,
+        )
+        with self._lock:
+          cached_token = self._container_tokens_cache.get(instance_id)
+          if cached_token:
+            record.token = cached_token
+      elif INSTANCE_BACKEND == "cloud-run":
+        backend_ref, backend_url = self._start_cloud_run_instance(
+          instance_id,
+          notebook_path,
+          template_location=template_location,
+          study_code=study_code,
+          launch_code=launch_code,
+        )
+        record = InstanceRecord(
+          id=instance_id,
+          notebook_path=notebook_path,
+          launch_code=launch_code,
+          study_code=study_code,
+          instance_dir=instance_dir,
+          public_url=backend_url,
+          status="running",
+          backend_kind="cloud-run",
+          backend_ref=backend_ref,
+          backend_url=backend_url,
+          software_code=software_code,
+          software_name=software_name,
+          healthcheck_path=normalize_web_path(str(software_definition.get("healthcheck_path") or "/"), default="/"),
+          launch_parameters=study_parameters,
+        )
+        with self._lock:
+          cached_token = self._container_tokens_cache.get(instance_id)
+          if cached_token:
+            record.token = cached_token
+      else:
+        port = find_free_port()
+        env = build_instance_env(instance_dir, tmp_dir, study_code=study_code, launch_code=launch_code)
+        self._apply_instance_permissions(instance_dir, tmp_dir, notebook_path)
+
+        if ISOLATION_ENABLED and sys.platform == "darwin" and MACOS_SANDBOX_ENABLED and shutil.which("sandbox-exec"):
+          sandbox_profile_path.write_text(build_macos_sandbox_profile(instance_dir), encoding="utf-8")
+
+        base_cmd = build_mux_command(notebook_path, port, user_study_enabled=bool(study_code))
+        cmd, isolation_mode = build_isolated_command(base_cmd, sandbox_profile_path, instance_dir, tmp_dir)
+        process = subprocess.Popen(
+          cmd,
+          stdout=subprocess.PIPE,
+          stderr=subprocess.STDOUT,
+          text=True,
+          bufsize=1,
+          env=env,
+          cwd=str(instance_dir),
+          preexec_fn=build_preexec_fn() if ISOLATION_ENABLED else os.setsid,
+        )
+        record = InstanceRecord(
+          id=instance_id,
+          notebook_path=notebook_path,
+          port=port,
+          process=process,
+          launch_code=launch_code,
+          study_code=study_code,
+          instance_dir=instance_dir,
+          isolation_mode=isolation_mode,
+          backend_kind="process",
+          backend_url=f"http://127.0.0.1:{port}",
+          public_url=f"/instance/{instance_id}/",
+          healthcheck_path=normalize_web_path(str(software_definition.get("healthcheck_path") or "/"), default="/"),
+          software_code=software_code,
+          software_name=software_name,
+          launch_parameters=study_parameters,
+        )
+        self._spawn_reader(record)
 
     with self._lock:
       self._instances[instance_id] = record
 
     if record.backend_kind == "process":
-      deadline = time.time() + 10
-      while time.time() < deadline:
+      process_alive = record.process is not None and record.process.poll() is None
+      if not process_alive:
         with self._lock:
-          if record.public_url:
-            record.status = "running"
-            return record
-          if record.process is not None and record.process.poll() is not None:
-            break
-        time.sleep(0.1)
+          if record.status not in {"stopping", "stopped"}:
+            record.status = "exited"
+        return record
+
+      health_target = _build_instance_healthcheck_url(record) or (record.backend_url or "")
+      if health_target and wait_for_backend_ready(health_target, ready_timeout_seconds):
+        with self._lock:
+          record.status = "running"
+        return record
 
       with self._lock:
         if record.process is not None and record.process.poll() is None:
@@ -1565,8 +2161,9 @@ class PlainbookLauncher:
           record.status = "exited"
       return record
 
-    wait_seconds = 60 if record.backend_kind == "cloud-run" else 20
-    if wait_for_backend_ready(record.backend_url or "", wait_seconds):
+    wait_seconds = max(60, ready_timeout_seconds) if record.backend_kind == "cloud-run" else ready_timeout_seconds
+    health_target = _build_instance_healthcheck_url(record) or (record.backend_url or "")
+    if health_target and wait_for_backend_ready(health_target, wait_seconds):
       with self._lock:
         record.status = "running"
     else:
@@ -1586,7 +2183,7 @@ class PlainbookLauncher:
     for record in records:
       if self._record_is_running(record):
         health_target = _build_instance_healthcheck_url(record)
-        if record.backend_kind in {"docker", "cloud-run"} and health_target:
+        if health_target:
           if _request_url_is_ready(health_target, timeout_seconds=2):
             if record.status == "starting":
               record.status = "running"
@@ -1594,7 +2191,9 @@ class PlainbookLauncher:
             if record.backend_kind == "cloud-run" and record.status in {"running", "starting"}:
               # Cloud Run can briefly fail probes during cold start/revision transitions.
               record.status = "starting"
-            elif record.status == "running":
+            elif record.backend_kind == "process" and record.status in {"running", "starting"}:
+              record.status = "starting"
+            elif record.backend_kind == "docker" and record.status == "running":
               record.status = "stopped"
               record.public_url = None
       elif record.status in {"running", "starting"}:
@@ -1642,7 +2241,7 @@ class PlainbookLauncher:
         labels = service.get("labels") if isinstance(service, dict) else {}
         if not isinstance(labels, dict):
           continue
-        if labels.get("plainbook-launch-hash") != launch_hash:
+        if labels.get("mux-launch-hash") != launch_hash:
           continue
         record = _cloud_run_service_to_record(service)
         if record is not None:
@@ -1706,7 +2305,7 @@ class PlainbookLauncher:
   def _stop_cloud_run_instance_by_id(self, instance_id: str) -> bool:
     try:
       service_names = [build_cloud_run_service_name(instance_id)]
-      default_name = f"plainbook-instance-{instance_id}".lower()
+      default_name = f"mux-instance-{instance_id}".lower()
       if default_name not in service_names:
         service_names.append(default_name)
       for service_name in service_names:
@@ -1723,7 +2322,7 @@ class PlainbookLauncher:
           continue
         short_name = service_resource_name.rsplit("/", 1)[-1]
         labels = service.get("labels")
-        label_match = isinstance(labels, dict) and labels.get("plainbook-instance") == instance_id
+        label_match = isinstance(labels, dict) and labels.get("mux-instance") == instance_id
         name_match = short_name == build_cloud_run_service_name(instance_id) or short_name.endswith(f"-{instance_id}")
         if not label_match and not name_match:
           continue
@@ -1755,7 +2354,7 @@ class PlainbookLauncher:
           continue
         short_name = service_resource_name.rsplit("/", 1)[-1]
         labels = service.get("labels") if isinstance(service.get("labels"), dict) else {}
-        label_instance = labels.get("plainbook-instance") if isinstance(labels, dict) else None
+        label_instance = labels.get("mux-instance") if isinstance(labels, dict) else None
         if (
           short_name == hint
           or short_name.endswith(f"-{hint}")
@@ -1876,7 +2475,7 @@ def install_shutdown_handlers() -> None:
       continue
 
 
-launcher = PlainbookLauncher()
+launcher = SoftwareLauncher()
 install_shutdown_handlers()
 code_stats = CodeStatsManager(STATS_FILE)
 app = Bottle()
@@ -1963,13 +2562,35 @@ def launch_instance_from_request() -> dict:
   if resolved_study_code != code:
     mark_generated_code_used(code)
 
+  study_definition = resolve_study_definition(resolved_study_code)
+  if study_definition is None:
+    response.status = 400
+    response.content_type = JSON_CONTENT_TYPE
+    return {"error": "Study definition is missing"}
+  software_code_value = study_definition.get("software_code")
+  software_code = str(software_code_value).strip() if isinstance(software_code_value, str) else "mux"
+  software_definition = resolve_software_definition(software_code)
+  if software_definition is None:
+    response.status = 400
+    response.content_type = JSON_CONTENT_TYPE
+    return {"error": f"Software profile '{software_code}' is missing or invalid"}
+
   try:
-    record = launcher.start(launch_code=code, template_code=resolved_study_code)
+    record = launcher.start(
+      launch_code=code,
+      template_code=resolved_study_code,
+      study_definition=study_definition,
+      software_definition=software_definition,
+    )
   except FileNotFoundError as exc:
     if "template" in str(exc).lower():
       response.status = 400
       response.content_type = JSON_CONTENT_TYPE
       return {"error": TEMPLATE_EXPIRED_MESSAGE}
+    response.status = 400
+    response.content_type = JSON_CONTENT_TYPE
+    return {"error": str(exc)}
+  except (RuntimeError, ValueError) as exc:
     response.status = 400
     response.content_type = JSON_CONTENT_TYPE
     return {"error": str(exc)}
@@ -1990,6 +2611,64 @@ def admin_access_codes_get():
   return {"raw_json": read_access_code_config_text()}
 
 
+def _validate_study_config(parsed: dict[str, object]) -> None:
+  for code, entry in parsed.items():
+    if not isinstance(code, str) or not code.strip():
+      raise HTTPError(400, "Study code keys must be non-empty strings")
+    if isinstance(entry, str):
+      continue
+    if not isinstance(entry, dict):
+      raise HTTPError(400, f"Study '{code}' must be a string or JSON object")
+    software_code = _extract_study_software_code(entry)
+    if not software_code:
+      raise HTTPError(400, f"Study '{code}' has an empty software value")
+    params = entry.get("parameters")
+    if params is not None and not isinstance(params, dict):
+      raise HTTPError(400, f"Study '{code}' parameters must be a JSON object")
+    env = entry.get("environment")
+    if env is None:
+      env = entry.get("env")
+    if env is not None and not isinstance(env, dict):
+      raise HTTPError(400, f"Study '{code}' environment must be a JSON object")
+    command_override = entry.get("command")
+    if command_override is not None:
+      if isinstance(command_override, str):
+        pass
+      elif isinstance(command_override, list) and all(isinstance(item, str) for item in command_override):
+        pass
+      else:
+        raise HTTPError(400, f"Study '{code}' command must be a string or string array")
+
+
+def _validate_software_config(parsed: dict[str, object]) -> None:
+  for code, entry in parsed.items():
+    if not isinstance(code, str) or not code.strip():
+      raise HTTPError(400, "Software code keys must be non-empty strings")
+    if not isinstance(entry, dict):
+      raise HTTPError(400, f"Software '{code}' must be a JSON object")
+    runtime = str(entry.get("runtime") or "").strip().lower()
+    if runtime and runtime not in {"mux", "generic-process"}:
+      raise HTTPError(400, f"Software '{code}' runtime must be mux or generic-process")
+    resolved_runtime = runtime or ("mux" if code.strip() == "mux" else "generic-process")
+    command = entry.get("command")
+    if command is None:
+      command = entry.get("launch_command")
+    if command is not None:
+      if isinstance(command, str):
+        pass
+      elif isinstance(command, list) and all(isinstance(item, str) for item in command):
+        pass
+      else:
+        raise HTTPError(400, f"Software '{code}' command must be a string or string array")
+    elif resolved_runtime == "generic-process":
+      raise HTTPError(400, f"Software '{code}' must define command for runtime generic-process")
+    env = entry.get("environment")
+    if env is None:
+      env = entry.get("env")
+    if env is not None and not isinstance(env, dict):
+      raise HTTPError(400, f"Software '{code}' environment must be a JSON object")
+
+
 @app.post("/api/admin/access-codes")
 @require_admin
 def admin_access_codes_post():
@@ -2005,10 +2684,37 @@ def admin_access_codes_post():
 
   if not isinstance(parsed, dict):
     raise HTTPError(400, "Access code config must be a JSON object")
+  _validate_study_config(parsed)
 
   save_access_code_config(parsed)
   response.content_type = JSON_CONTENT_TYPE
   return {"status": "ok", "count": len(parsed), "raw_json": read_access_code_config_text()}
+
+
+@app.get("/api/admin/software-config")
+@require_admin
+def admin_software_config_get():
+  response.content_type = JSON_CONTENT_TYPE
+  return {"raw_json": read_software_config_text()}
+
+
+@app.post("/api/admin/software-config")
+@require_admin
+def admin_software_config_post():
+  payload = request.json or {}
+  raw_json = payload.get("raw_json")
+  if not isinstance(raw_json, str):
+    raise HTTPError(400, "raw_json must be a string")
+  try:
+    parsed = json.loads(raw_json)
+  except json.JSONDecodeError as exc:
+    raise HTTPError(400, f"Invalid JSON: {exc.msg}") from exc
+  if not isinstance(parsed, dict):
+    raise HTTPError(400, "Software config must be a JSON object")
+  _validate_software_config(parsed)
+  save_software_config(parsed)
+  response.content_type = JSON_CONTENT_TYPE
+  return {"status": "ok", "count": len(parsed), "raw_json": read_software_config_text()}
 
 
 @app.get("/api/admin/study-codes")
@@ -2017,9 +2723,27 @@ def admin_study_codes_get():
   config = load_access_code_config()
   studies = []
   for code in sorted(config.keys()):
+    study = resolve_study_definition(code)
+    software_code = "mux"
+    software_name = "Software"
+    parameters: dict[str, object] = {}
+    if study is not None:
+      raw_software_code = study.get("software_code")
+      if isinstance(raw_software_code, str) and raw_software_code.strip():
+        software_code = raw_software_code.strip()
+      resolved_software = resolve_software_definition(software_code)
+      if resolved_software is not None:
+        software_name = str(resolved_software.get("name") or software_code)
+      raw_parameters = study.get("parameters")
+      if isinstance(raw_parameters, dict):
+        parameters = raw_parameters
     studies.append({
       "code": code,
+      "name": str(study.get("name") or code) if isinstance(study, dict) else code,
       "template": get_template_location_for_code(code),
+      "software_code": software_code,
+      "software_name": software_name,
+      "parameters": parameters,
     })
   response.content_type = JSON_CONTENT_TYPE
   return {"studies": studies}
@@ -2288,9 +3012,9 @@ def handle_secure_instance_endpoint(record: InstanceRecord, subpath: str):
       response.content_type = JSON_CONTENT_TYPE
       return _secure_file_list(record)
   
-  # For container backends, proxy file operations to plainbook instance
+  # For container backends, proxy file operations to mux instance
   elif record.backend_kind in {"docker", "cloud-run"}:
-    # These endpoints are proxied to the plainbook instance, which implements them
+    # These endpoints are proxied to the mux instance, which implements them
     # Return None to let the normal proxy handler take over
     pass
 

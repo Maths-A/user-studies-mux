@@ -4,8 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MUX_HOST=0.0.0.0 \
     MUX_PORT=5050 \
-    PLAINBOOK_INSTANCE_USER=pbinstance \
-    PLAINBOOK_USE_BWRAP=false
+    MUX_INSTANCE_USER=pbinstance \
+    MUX_USE_BWRAP=false
 
 WORKDIR /app
 
@@ -16,9 +16,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./requirements.txt
-
-# Refresh dependency layer when the plainbook user_studies branch head changes.
-ADD https://api.github.com/repos/lucadealfaro/plainbook/commits/user_studies /tmp/plainbook-user_studies-head.json
 
 RUN pip install --no-cache-dir -r requirements.txt
 

@@ -20,7 +20,7 @@ function setStatus(message) {
   statusBox.textContent = message;
 }
 
-async function launchPlainbook() {
+async function launchSoftware() {
   if (launchInProgress) {
     return;
   }
@@ -32,7 +32,7 @@ async function launchPlainbook() {
   launchInProgress = true;
   startBtn.disabled = true;
   startBtn.textContent = 'Launching...';
-  setStatus('Starting a new plainbook instance...');
+  setStatus('Starting your study session...');
   try {
     const response = await fetch('/api/launch', {
       method: 'POST',
@@ -61,18 +61,18 @@ async function launchPlainbook() {
         setStatus(`Instance ready. Open it here: ${targetUrl}`);
       }
     } else {
-      setStatus('Instance started and is initializing. Please try again shortly.');
+      setStatus('Session started and is initializing. Please try again shortly.');
     }
   } catch (error) {
     const rawMessage = error && error.message ? String(error.message) : 'Launch failed';
     if (rawMessage.includes('did not match the expected pattern')) {
-      setStatus('Access code wrong, please contact the adminitrator');
+      setStatus('Access code wrong, please contact the administrator');
     } else {
       setStatus(rawMessage);
     }
   } finally {
     startBtn.disabled = false;
-    startBtn.textContent = 'Start Plainbook';
+    startBtn.textContent = 'Start Session';
     launchInProgress = false;
   }
 }
